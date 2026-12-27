@@ -88,7 +88,7 @@ small{font-size:11px}
 
 .preset-browser{margin:10px 0 12px}.preset-pager{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin-bottom:7px}.preset-pager>span{color:#a5abb3;font-size:12px;font-variant-numeric:tabular-nums}.preset-pager button{display:grid;place-items:center;width:26px;height:25px;border:1px solid #41444d;border-radius:5px;color:#c4cbd4}.preset-pager button:first-child svg{transform:rotate(180deg)}.preset-pager button:hover:not(:disabled){background:#30363d}.preset-browser .preset-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,34px);gap:6px;margin:0}.preset-browser .preset-chips button{font-size:12px;line-height:18px;padding:7px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 
-.composer-reset{display:flex;justify-content:flex-end;margin:0 0 10px}.composer-reset .text-button{font-size:12px;padding:5px 10px;border:1px solid #41444d;border-radius:6px;color:#c4cbd4}
+.composer-reset{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0 0 10px}.composer-reset .text-button{font-size:12px;padding:5px 10px;border:1px solid #41444d;border-radius:6px;color:#c4cbd4}
 
 
 
