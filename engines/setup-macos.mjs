@@ -45,7 +45,7 @@ async function main(){
     event('progress',{stage:`${current} · 프로젝트 전용 Python ${version} 준비 중`});
     await run(uv,['python','install',version]);
     if(!await exists(python))await run(uv,['venv','--python',version,environment]);
-    const packages=['torch==2.13.0','torchvision==0.28.0','audio-separator[cpu]==0.47.0','onnxruntime==1.23.2','imageio-ffmpeg==0.6.0','numpy==2.2.6','numba==0.61.2','llvmlite==0.44.0','scipy==1.15.3'];
+    const packages=['torch==2.13.0','torchvision==0.28.0','audio-separator[cpu]==0.49.1','onnxruntime==1.23.2','imageio-ffmpeg==0.6.0','numpy==2.2.6','numba==0.61.2','llvmlite==0.44.0','scipy==1.15.3'];
     event('progress',{stage:`${current} · 사전 빌드 패키지 설치 중`});
     await run(uv,['pip','install','--python',python,'--only-binary',':all:',...packages]);
     const helper=[path.join(directory,'prepare_stems.py'),'--root',modelRoot,'--profile','stems-mps'];

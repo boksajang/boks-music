@@ -13,6 +13,7 @@ import {LYRIC_FILE_LIMITS,parseLyricTimingFile,planLyricTimingImport} from './ly
 import {localImageState,installImageVariant,generateLocalImage} from './image-engine.mjs';
 import {lyricLines,editLyricLine} from './lyric-lines.mjs';
 import {masterAudio,validateMasteringOptions} from './mastering.mjs';
+import {CleanSession,cleanAvailability,validateCleanOptions} from './mastering-clean.mjs';
 import {commitImportedTrack} from './import-commit.mjs';
 import {moveTracks} from './track-move.mjs';
 import {createPlaylist,renamePlaylist,deletePlaylist,addToPlaylist,removeFromPlaylist,reorderPlaylist} from './playlists.mjs';
@@ -21,6 +22,7 @@ import {validateInstrumentalDuration} from './instrumental-request.mjs';
 import {moveToTrash,restoreFromTrash,purgeTrash,deleteProject,releaseFile} from './trash.mjs';
 import {registerFinalTrack} from './final-track.mjs';
 import {recommendedBundleInstalled} from './recommended-installation.mjs';
+import {inspectInstalledParts} from './install-space.mjs';
 import {mediaResponse} from './media-response.mjs';
 import {exportAlbumArt} from './art-export.mjs';
 import {assertYue2Input} from './yue2-input.mjs';
@@ -31,24 +33,35 @@ import { app,BrowserWindow,ipcMain,dialog,protocol,shell,clipboard,nativeImage }
 import { mkdir,copyFile,stat,appendFile,realpath,rm,readFile,readdir,writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {randomInt} from 'node:crypto';
+import {randomInt,randomUUID} from 'node:crypto';
 import {parseFile} from 'music-metadata';
 import {Store,requiredString,findById,ensureSpace,id,inside} from './store.mjs';
 import {JobQueue} from './queue.mjs';
 import {presets} from './presets.mjs';
-import {inspectSystem,engineStates,clearEngineProbes,runEngine,installedEngineChoices} from './engine.mjs';
+import {inspectSystem,engineStates,clearEngineProbes,runEngine,installedEngineChoices,selectedEngineState,engineProblem} from './engine.mjs';
+import {releaseAce,readAceReceipt,sweepAceSongs,setAceSessionRoot,setAceSessionKeeper,retakeAce,fitSamples,renderAceScore,aceSessionReady,removeAceSessions,wavSamples} from './ace-engine.mjs';
+import {defaultEngineSelection} from './engine-registry.mjs';
+import {abcPrefixAt,systemStarts,mapBar,mergeScores,limit as limitAudio,writeWav24,sectionRanges,sameSections,copyPassage,keptBar,spliceAudio,scoreBars} from './retake.mjs';
+import {aceInstallOption,installAce} from './ace-installer.mjs';
+import {aceCatalog} from './ace-catalog.mjs';
 import {installationOptions,installationRecommendation} from './compatibility.mjs';
 import {installRuntime,readInstalls} from './installer.mjs';
 import {inspectCodexInstallation,readCodexUsage,listCodexModels,generateLyrics,generateArt,planInstrumentals as planCodexInstrumentals,writeArtPrompt as writeCodexArtPrompt,cancelCodexProcesses,validateCodexSettings} from './codex.mjs';
-import {inspectClaudeInstallation,readClaudeUsage,generateLyrics as generateClaudeLyrics,planInstrumentals as planClaudeInstrumentals,writeArtPrompt as writeClaudeArtPrompt,cancelClaudeProcesses,validateClaudeSettings,claudeModels,agentProviders} from './claude.mjs';
+import {openClaudeLogin,inspectClaudeInstallation,readClaudeUsage,generateLyrics as generateClaudeLyrics,planInstrumentals as planClaudeInstrumentals,writeArtPrompt as writeClaudeArtPrompt,cancelClaudeProcesses,validateClaudeSettings,claudeModels,agentProviders} from './claude.mjs';
 import {removeBillingCredentials,inspectCodexBilling} from './cli-billing.mjs';
 import {resolveCodexExecutable} from './codex-discovery.mjs';
 import {resolveAgents} from './agent-selection.mjs';
+import {cleanManualArtPrompt} from './art-prompt.mjs';
 import {resolveDataRoot,installedRoots,dataPaths,clearTempFolder} from './data-root.mjs';
 import {relocateRoots} from './relocate.mjs';
+import {parseScore,scoreMidi,scorePath,extractReplayScore,warpScore,withAccompaniment,staffAbc} from './score.mjs';
+import {decodeForClean,runPython} from './mastering-clean.mjs';
 
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let vocalCacheInstance;
+// Lyric analysis separates the vocal with the 6-stem model (BS-RoFormer SW): as accurate as the Vocal/Instrumental
+// model on the 2026-12-14 A/B (four songs, 41 hand-placed starts) and about 2.7 times faster.
+const LYRIC_VOCAL_MODEL='BS-Rofo-SW-Fixed.ckpt';
 const vocalCache=()=>vocalCacheInstance||=createVocalCache({root:path.join(app.getPath('userData'),'vocal-cache')});
 // AI agents run only through their CLIs on subscription logins. API keys and cloud-provider
 // switches are removed before any child process starts, so no CLI can fall back to metered billing.
@@ -72,6 +85,8 @@ const enginePackages=testEngines||(!app.isPackaged?path.join(root,'engine-packag
 app.setPath('userData',dataRoot);app.setPath('sessionData',appPaths.chromium);
 // Temporary files of the app and of every child process (engines, ffmpeg, render profiles) stay in the data folder.
 for(const key of ['TEMP','TMP','TMPDIR'])process.env[key]=appPaths.temp;
+// NVIDIA's compiled kernels too (otherwise %APPDATA%\NVIDIA); ACE Music keeps its own folder.
+process.env.CUDA_CACHE_PATH=path.join(enginePackages,'cache','cuda');
 app.setAppUserModelId('com.boksajang.boksmusic');
 const ownsInstance=app.requestSingleInstanceLock();
 if(!ownsInstance)app.quit();
@@ -89,6 +104,9 @@ let desktopReady=false, youtubeImporter;
 let relocation=null;
 const youtubeFinishing=new Set();
 const videoDirectories=new Set(),videoBackgrounds=new Map();
+// The mastering window's clean-up preview (one window, one worker).
+let cleanSession=null,masteringOpening=null;
+const closeCleanSession=async()=>{const current=cleanSession;cleanSession=null;await current?.close();};
 const resumingVideos=new Set();
 // Parsed LRC/SRT awaiting the user's confirmation (one at a time).
 const pendingTimingFiles=new Map();
@@ -128,7 +146,7 @@ async function cacheUsage(){
   const active=new Set(activeJobIds());let work=0;
   for(const name of await readdir(videoJobsDirectory()).catch(()=>[]))if(!active.has(name))work+=await folderSize(path.join(videoJobsDirectory(),name));
   let render=0;for(const dir of renderCacheDirectories())render+=await folderSize(dir);
-  return {render,work,vocal:await folderSize(vocalCache().root),analysisRunning:store.data.jobs.some(job=>['queued','running'].includes(job.status)&&['lyricsAlign','video'].includes(job.type))};
+  return {render,work,vocal:await folderSize(vocalCache().root),analysisRunning:store.data.jobs.some(job=>['queued','running'].includes(job.status)&&['lyricsAlign','video','mastering','masteringVocal'].includes(job.type))};
 }
 async function clearCaches(){
   const before=await cacheUsage();
@@ -149,12 +167,14 @@ async function purgeTracksCompletely(ids){
   for(const row of candidates){
     const keys=new Set(row.vocalCacheKeys||[]);
     // Songs analysed before keys were recorded: the key of the current separation model.
-    try{keys.add(await vocalCache().key(row.audioPath,store.data.settings.stemModel||''));}catch{}
+    try{keys.add(await vocalCache().key(row.audioPath,LYRIC_VOCAL_MODEL));}catch{}
     vocalKeys.set(row.id,[...keys]);
   }
   const result=await updateTrash(purgeTrash,ids);
   for(const item of result.skippedFiles||[])log(`영구 삭제: 남겨 둔 파일 ${item.file} · ${item.reason}`);
   const deleted=new Set(result.deletedIds||[]),survivors=new Set(store.data.tracks.flatMap(row=>row.vocalCacheKeys||[]));
+  const records=new Set(store.data.tracks.map(row=>row.metadata?.ace?.session).filter(Boolean));
+  await removeAceSessions(store.data.settings.modelPath,candidates.filter(row=>deleted.has(row.id)).map(row=>row.metadata?.ace?.session).filter(id=>id&&!records.has(id))).catch(error=>log(error));
   await removeVocalCache(vocalCache().root,[...vocalKeys].filter(([id])=>deleted.has(id)).flatMap(([,keys])=>keys).filter(key=>!survivors.has(key))).catch(error=>log(error));
   notify();return result;
 }
@@ -195,13 +215,24 @@ function originKind(row,depth=0){
 }
 // The file name is part of the URL so a replaced file (regenerated or uploaded album art) is not served from the page's image cache.
 const media=(id,type='audio',file='')=>`boks-media://track/${id}/${type}${file?`?v=${encodeURIComponent(path.basename(file))}`:''}`;
-const policySettings=()=>({...store.data.settings,installedModelIds:Object.keys(installs).filter(id=>installs[id]?.status==='installed')});
+// What the installs find on disk already (null until first checked): the space shown and required counts the rest.
+let installedParts=null;
+const inspectParts=async settings=>inspectInstalledParts(settings,{lyric:await inspectLyricRuntime({packageRoot:settings.modelPath})});
+const policySettings=()=>({...store.data.settings,installedParts,installedModelIds:Object.keys(installs).filter(id=>installs[id]?.status==='installed')});
+// ACE Music: the hardware check before the install button and its state.
+const aceInstallation=()=>{const row=engines.find(e=>e.engineId==='ace-music');return {...aceInstallOption(system,{installed:!!row?.installed,parts:installedParts,modelPath:store.data.settings.modelPath}),ready:!!row?.available,status:row?.status||'not-installed',message:row?.message||''};};
+// A YuE2 install or model switch keeps ACE Music as the music engine when the user chose it and it is ready.
+function keepOptionalMusic(settings,previous={}){for(const [role,id] of [['music','ace-music'],['cover','ace-cover']])if(previous[role]===id&&engines.find(e=>e.engineId===id)?.available)settings.engineSelection={...settings.engineSelection,[role]:id};}
+// A song made again from a cover is still a cover of the same source.
+const versionKind=t=>t.kind==='cover'?{kind:'cover',...(t.parentId?{parentId:t.parentId}:{})}:{kind:'song'};
 const options=()=>installationOptions(system,policySettings()).map(x=>{const active=path.basename(store.data.settings.backbonePath||'')===x.backbone;let status=installs[x.id]?.status||x.status;if(status==='installed'&&active&&engines.some(e=>e.status==='not-installed'))status='repair-needed';return {...x,active,status};});
 // Timing of the current lyrics carried over to new lyrics (timing that belonged to older lyrics is dropped).
 function timingAfterLyrics(t,lyrics,options){const current=t.lyricTiming?.cues?.length&&t.lyricTiming.lyricsHash===hashLyrics(t.lyrics||'')?t.lyricTiming:null;return {current,...(current?remapLyricTiming(current,lyrics,options):{timing:undefined,kept:0,changed:0,added:0,removed:0})};}
-const visibleTrack=t=>({...t,...(()=>{const timing=lyricTimingState(t);return timing.state?{lyricState:timing.state,lyricReview:timing.review}:{};})(),...(()=>{if(t.kind==='stem'||!String(t.lyrics||'').trim())return {};const lines=lyricLines(t.lyrics);const support=lines.length?lyricAlignmentSupport({lines,duration:Number(t.duration)}):{supported:true};return support.supported?{}:{lyricAutoReason:support.reason};})(),...(t.kind==='stem'?{stemName:stemLabel(t.audioPath),stemMode:t.metadata?.stemMode||'two'}:{}),...(t.kind==='mastered'&&!t.originKind?{originKind:originKind(t)}:{}),audioUrl:media(t.id),artUrl:t.artPath?media(t.id,'art',t.artPath):undefined});
+// A song's score: its own, or — for a mastered copy — the score of the song it was mastered from.
+const scoreOf=t=>{for(let row=t,n=0;row&&n<6;row=row.masteringFromId?store.data.tracks.find(x=>x.id===row.masteringFromId):null,n++)if(row.scoreFile)return row.scoreFile;return '';};
+const visibleTrack=t=>({...t,...(scoreOf(t)?{hasScore:true}:{}),...(()=>{const timing=lyricTimingState(t);return timing.state?{lyricState:timing.state,lyricReview:timing.review}:{};})(),...(()=>{if(t.kind==='stem'||!String(t.lyrics||'').trim())return {};const lines=lyricLines(t.lyrics);const support=lines.length?lyricAlignmentSupport({lines,duration:Number(t.duration)}):{supported:true};return support.supported?{}:{lyricAutoReason:support.reason};})(),...(t.kind==='stem'?{stemName:stemLabel(t.audioPath),stemMode:t.metadata?.stemMode||'two'}:{}),...(t.kind==='mastered'&&!t.originKind?{originKind:originKind(t)}:{}),audioUrl:media(t.id),artUrl:t.artPath?media(t.id,'art',t.artPath):undefined});
 const recommendationState=()=>{const result=installationRecommendation(system,policySettings());return {...result,installed:result.optionId===recommendedInstallation.optionId&&recommendedInstallation.installed};};
-const snapshot=()=>({...store.data,host:{platform:process.platform,arch:process.arch},projects:store.data.projects.filter(row=>!row.deletedAt),presets:[...presets,...store.data.customPresets],videos:store.data.videos.map(row=>({...row,videoUrl:'boks-media://video/'+row.id})),tracks:store.data.tracks.filter(t=>!t.trashedAt).map(visibleTrack),trash:store.data.tracks.filter(t=>t.trashedAt).map(visibleTrack),jobs:store.data.jobs.map(({request,...j})=>({...j,projectId:request?.projectId,...(request?.trackId?{trackId:request.trackId}:{}),...(request?.playlistId?{playlistId:request.playlistId,trackCount:request.trackIds?.length||0,...(j.type==='video'?{videoOptions:pickVideoOptions(request.options),videoTitle:request.title}:{})}:{})})),system,engines,lyricInstallation,videoInstallation,localImage,installOptions:options(),installedEngines:installedEngineChoices(engines),installationRecommendation:recommendationState(),codexModels,codexError,codexStatus,codexUsage,codexAccess:codexBilling.pending?{state:'checking'}:codexBilling,...(relocation?{relocation}:{}),claudeStatus,claudeUsage:claudeUsageView(),claudeModels,agents:agentState()});
+const snapshot=()=>({...store.data,host:{platform:process.platform,arch:process.arch},projects:store.data.projects.filter(row=>!row.deletedAt),presets:[...presets,...store.data.customPresets],videos:store.data.videos.map(row=>({...row,videoUrl:'boks-media://video/'+row.id})),tracks:store.data.tracks.filter(t=>!t.trashedAt).map(visibleTrack),trash:store.data.tracks.filter(t=>t.trashedAt).map(visibleTrack),jobs:store.data.jobs.map(({request,...j})=>({...j,projectId:request?.projectId,...(request?.trackId?{trackId:request.trackId}:{}),...(j.type==='retake'?{retake:{mode:request?.mode,startBar:request?.startBar,endBar:request?.endBar??null,targets:request?.targets||[],what:request?.what||''}}:{}),...(request?.playlistId?{playlistId:request.playlistId,trackCount:request.trackIds?.length||0,...(j.type==='video'?{videoOptions:pickVideoOptions(request.options),videoTitle:request.title}:{})}:{})})),system,engines,lyricInstallation,videoInstallation,localImage,installOptions:options(),aceInstallation:aceInstallation(),installedEngines:installedEngineChoices(engines),installationRecommendation:recommendationState(),codexModels,codexError,codexStatus,codexUsage,codexAccess:codexBilling.pending?{state:'checking'}:codexBilling,...(relocation?{relocation}:{}),claudeStatus,claudeUsage:claudeUsageView(),claudeModels,agents:agentState()});
 // Codex counts as usable only after its login has been confirmed as a ChatGPT subscription.
 const codexAgentStatus=()=>codexStatus.state!=='installed'?codexStatus:codexBilling.pending?{...codexStatus,state:'checking'}:{...codexStatus,usable:codexBilling.usable,...(codexBilling.message?{message:codexBilling.message}:{})};
 let localImage={families:[],installed:[],engineInstalled:false,recommendedId:null,checked:false};
@@ -218,7 +249,7 @@ const agentState=()=>{
   const state=resolveAgents({settings,codexStatus:codex,claudeStatus,localImage:{ready:localImage.installed.includes(settings.localImageModel),checking}});
   // The settings page follows the image engine being chosen before it is saved (an installed model the user
   // picks counts as ready; the page itself checks that the picked model is installed).
-  const engine=imageEngine=>{const row=resolveAgents({settings:{...settings,imageEngine},codexStatus:codex,claudeStatus,localImage:{ready:imageEngine!=='local'||localImage.installed.length>0,checking}});return {imageAgent:row.imageAgent,imageReason:row.imageReason};};
+  const engine=imageEngine=>{const row=resolveAgents({settings:{...settings,imageEngine},codexStatus:codex,claudeStatus,localImage:{ready:imageEngine!=='local'||localImage.installed.length>0,checking}});return {imageAgent:row.imageAgent,imageManual:row.imageManual,imageReason:row.imageReason};};
   return {...state,imageByEngine:{agent:engine('agent'),local:engine('local')}};
 };
 const agentUnavailable=id=>{const status=id==='claude'?claudeStatus:codexAgentStatus();return status.state==='installed'&&status.usable===false?status.message:`${id==='claude'?'Claude Code':'Codex'}가 설치되어 있지 않아 선택할 수 없습니다.`;};
@@ -291,7 +322,7 @@ async function refreshCodex(){
  */
 async function videoRendererState(){
   const found=await resolveFfmpeg(),ffmpeg=!!found&&await stat(found).then(info=>info.isFile(),()=>false);
-  return {available:ffmpeg,name:'GPU 캔버스 · WebCodecs',message:ffmpeg?'가사·연주곡 영상 렌더링 · GPU H.264 인코딩':'음악 결합에 필요한 FFmpeg가 없습니다. YuE2 모델 통합 설치에 포함됩니다.'};
+  return {available:ffmpeg,name:'GPU 캔버스 · WebCodecs',message:ffmpeg?'가사·연주곡 영상 렌더링 · GPU H.264 인코딩':'음악 결합에 필요한 FFmpeg가 없습니다. 음악 엔진을 설치하면 함께 준비됩니다.'};
 }
 // Engine checks can overlap (a cold Stem check takes minutes): only the latest one's results are kept.
 let engineRefresh=0,loggedStemCheck='';
@@ -300,6 +331,7 @@ async function refreshEngines(){
   void refreshLocalImage();
   const nextEngines=await engineStates(settings,runner),nextInstalls=await readInstalls(settings.modelPath);
   const nextLyric=await inspectLyricRuntime({packageRoot:settings.modelPath}),nextVideo=await videoRendererState();
+  const nextParts=await inspectInstalledParts(settings,{lyric:nextLyric});
   const recommendation=installationRecommendation(system,policySettings());
   const option=installationOptions(system,policySettings()).find(item=>item.id===recommendation.optionId);
   const nextRecommended={optionId:recommendation.optionId,installed:nextLyric.ready&&await recommendedBundleInstalled({option,receipt:nextInstalls[recommendation.optionId],settings,runner})};
@@ -308,8 +340,326 @@ async function refreshEngines(){
   const stemCheck=nextEngines.find(item=>item.id==='stems'&&item.status==='check-failed');
   if(stemCheck&&stemCheck.message!==loggedStemCheck)void log(`BS-RoFormer 실행 환경 확인 실패: ${stemCheck.message} · Python ${settings.stemPython}`,'engines');
   loggedStemCheck=stemCheck?.message||'';
-  engines=nextEngines;installs=nextInstalls;lyricInstallation=nextLyric;videoInstallation=nextVideo;recommendedInstallation=nextRecommended;
+  installedParts=nextParts;engines=nextEngines;installs=nextInstalls;lyricInstallation=nextLyric;videoInstallation=nextVideo;recommendedInstallation=nextRecommended;
   notify();
+}
+// The engines do not play their score exactly (measured 1.5 s off, or drifting 2.3 s across a song): the score is
+// aligned to the song once (engines/score_sync.py, chroma DTW on the CPU, under a second) and kept beside it
+// (score-sync.json, tied to the audio file's size and time). Without the Stem runtime the score shows as planned.
+const scoreSyncs=new Map();
+async function scoreSync(file,audioPath,parsed){
+  const info=await stat(audioPath),stamp=`${info.size}:${Math.round(info.mtimeMs)}`,saved=path.join(path.dirname(file),'score-sync.json');
+  const kept=await readFile(saved,'utf8').then(JSON.parse,()=>null);if(kept?.stamp===stamp&&Array.isArray(kept.knots))return kept;
+  const settings=store.data.settings,ffmpegPath=await resolveFfmpeg();
+  if(!settings.stemPython||!await stat(settings.stemPython).then(()=>true,()=>false)||!ffmpegPath)return {reason:'음악 엔진 실행 환경이 없어 엔진이 계획한 시간 그대로 보여 드립니다.'};
+  if(scoreSyncs.has(saved))return scoreSyncs.get(saved);
+  const task=(async()=>{
+    const dir=path.join(appPaths.temp,`score-${randomUUID()}`);await mkdir(dir,{recursive:true});
+    try{
+      await decodeForClean(ffmpegPath,audioPath,dir,'audio.wav',undefined,['-ac','1','-ar','22050']);
+      await writeFile(path.join(dir,'score.json'),JSON.stringify(parsed));
+      await runPython(settings.stemPython,[path.join(path.dirname(runner),'score_sync.py'),'audio.wav','score.json','sync.json'],{cwd:dir});
+      const result={...JSON.parse(await readFile(path.join(dir,'sync.json'),'utf8')),stamp};
+      await writeFile(saved,JSON.stringify(result));return result;
+    }finally{await rm(dir,{recursive:true,force:true,maxRetries:3,retryDelay:200});scoreSyncs.delete(saved);}
+  })();
+  scoreSyncs.set(saved,task);return task;
+}
+// Whether a song can be made again from its score window, and how (ACE Music: a passage; YuE2: the whole song with the
+// same melody). Mastered copies, covers and imports are made again from their own original.
+async function retakeState(t,abc,aligned){
+  if(t.kind==='mastered')return {available:false,reason:'마스터링한 곡은 원곡의 악보 보기에서 다시 만드세요.'};
+  if(!(t.kind==='song'||(t.kind==='cover'&&t.metadata?.engine==='ace-music'))||t.source==='import'||!abc)return {available:false,reason:t.kind==='cover'?'YuE2로 만든 Cover는 구간을 다시 만들 수 없습니다. ACE Music으로 만든 Cover부터 됩니다.':'앱에서 새로 만든 곡만 다시 만들 수 있습니다.'};
+  const engineId=t.metadata?.engine,parsed=parseScore(abc),bars=parsed.bars.length;
+  if(engineId==='ace-music'){
+    const engine=engines.find(e=>e.engineId==='ace-music'),record=t.metadata?.ace?.session;
+    let reason='';
+    if(!await aceSessionReady(store.data.settings.modelPath,record)&&!(t.retakeFromId&&versionGain(t)))reason=t.retakeFromId?'이 버전은 음량 기록이 없어 구간을 다시 만들 수 없습니다.':'이 곡은 구간 다시 만들기 기능이 생기기 전에 만든 곡이라 구간을 고를 수 없습니다. ACE Music으로 새로 만든 곡부터 됩니다.';
+    else if(!engine?.available)reason=engine?.message||'ACE Music이 설치되어 있지 않습니다.';
+    else if(!aligned)reason='악보와 음원의 시간을 맞추지 못해 구간을 정확히 고를 수 없습니다.';
+    let starts=[],sections=[];try{starts=systemStarts(abc).filter(bar=>bar<bars);sections=sectionRanges(abc);}catch{}
+    return {engine:'ace',available:!reason,reason,bars,starts,sections,...(await copyState(t,abc,engine,aligned)),...(t.retakeFromId&&store.data.tracks.some(row=>row.id===t.retakeFromId&&!row.trashedAt)?{sourceId:t.retakeFromId}:{})};
+  }
+  const engine=engines.find(e=>e.id==='music'&&e.engineId===defaultEngineSelection.music&&e.available);
+  return {engine:'yue2',available:!!engine,reason:engine?'':'YuE2 엔진이 준비되어 있지 않습니다.',bars,starts:[],...(t.retakeFromId&&store.data.tracks.some(row=>row.id===t.retakeFromId&&!row.trashedAt)?{sourceId:t.retakeFromId}:{})};
+}
+// 다른 구간에도 적용: a version whose new melody was written for one whole section can give that melody to the other
+// sections of its kind (CHORUS ② ③). Offered once per version (a version made this way already carries its copies).
+async function copyState(t,abc,engine,aligned){
+  const r=t.retake;if(!t.retakeFromId||!['score','audio'].includes(r?.mode)||r.endBar===null||r.endBar===undefined||r.copies?.length)return {};
+  const start=r.at?.start??r.startBar,end=r.at?.end??(Number.isInteger(r.newEndBar)?r.newEndBar:r.endBar);
+  let others=[];try{others=sameSections(abc,start,end);}catch{}
+  if(!others.length)return {};
+  const sound=r.mode==='audio',take=sound?await takeOf(t):null;
+  const reason=!engine?.available?engine?.message||'ACE Music이 설치되어 있지 않습니다.':!versionGain(t)?'이 버전의 음량 기록이 없어 적용할 수 없습니다. 원곡에서 다시 만드세요.':!aligned?'악보와 음원의 시간을 맞추지 못해 구간을 정확히 찾을 수 없습니다.':sound&&!take?'이 버전을 만든 새 연주가 남아 있지 않아 적용할 수 없습니다. 원곡에서 같은 구간을 함께 골라 다시 만드세요.':'';
+  return {copy:{available:!reason,reason,sound,passage:{start,end},others:others.map(o=>({name:o.name,start:o.start,end:o.end}))}};
+}
+/**
+ * The new take a sound version was cut from (the take plays on through the song in the same performance, so the
+ * other sections of the passage's kind are already sung in it): kept beside the version as take.wav (from `start`
+ * seconds, the source's audio before it), or — for a version made before takes were kept — the same retake made
+ * again from its source's record with the version's seed, checked against the version's own passage.
+ */
+async function takeOf(t){
+  const r=t.metadata?.retake;if(!r)return null;
+  // The take holds the audio from its cut on; what comes before is the original's (prefix).
+  if(r.take?.file&&(!r.take.prefix||!(Number(r.take.start)>0)||store.data.tracks.some(row=>row.id===r.take.prefix))){const file=path.join(path.dirname(t.audioPath),path.basename(r.take.file));if(await stat(file).then(info=>info.isFile(),()=>false))return {file,start:Number(r.take.start)||0,prefix:r.take.prefix||''};}
+  const src=store.data.tracks.find(row=>row.id===t.retakeFromId);
+  if(!src?.metadata?.ace?.session||!Number.isInteger(t.metadata?.seed)||!(r.joints?.length>=1)||!await aceSessionReady(store.data.settings.modelPath,src.metadata.ace.session))return null;
+  return {rebuild:true,src};
+}
+// The level of a version's take (the original song's ACE gain), kept on the version or found on its original.
+function versionGain(t){const g=Number(t.metadata?.retake?.gain||store.data.tracks.find(row=>row.id===t.retakeFromId)?.metadata?.ace?.gain);return g>0.05&&g<20?g:0;}
+// Bar starts of a score in a song's audio (the score aligned to that audio).
+async function barTimes(scoreFile,audioPath,abc){
+  const parsed=parseScore(abc),sync=await scoreSync(scoreFile,audioPath,parsed);
+  if(!sync.knots)throw new Error(sync.reason||'악보와 음원의 시간을 맞추지 못했습니다.');
+  return warpScore(parsed,sync.knots).bars;
+}
+/**
+ * 구간 다시 만들기. ACE Music: a retake from the chosen bar — 소리만 새로 keeps the audio before it and writes the rest
+ * again from the same score; 멜로디도 새로 keeps the score before it and writes the rest of the score and the audio again.
+ * The new take is brought to the song's level (the song's own gain), joined to the original before the passage (a
+ * melody retake renders the start again too) and, for 이 구간만, the original resumes at the end bar with the beats lined
+ * up; the score of the new song is the score it plays. YuE2: the whole song again from the same score (cot melody).
+ */
+async function runRetake(job,request,{dir,signal,onProgress}){
+  const t=findById(store.data.tracks,request.trackId,'곡'),scoreFile=scoreOf(t),abc=await readFile(scoreFile,'utf8');
+  const say=message=>log(message,job.id);
+  if(request.mode==='melody'){
+    // YuE2 itself, also when ACE Music is the chosen music engine.
+    const result=await runEngine({...request,settings:{...request.settings,engineSelection:{...request.settings.engineSelection,music:defaultEngineSelection.music}},operation:'generate',outputDir:dir,scoreAbc:abc,lyrics:t.lyrics||'',style:t.style||'',instrumental:!!t.instrumental,...(t.instrumental?{instrumentalDuration:t.instrumentalDuration||180}:{}),presetId:t.presetId},{runner,signal,onProgress,log:say});
+    if(signal.aborted)throw new Error('작업이 취소되었습니다.');
+    if(!inside(await realpath(dir),await realpath(result.audioPath)))throw new Error('엔진이 작업 폴더 밖의 결과를 반환했습니다.');
+    const row=await prepareAudio({audioPath:result.audioPath,projectId:request.projectId,title:request.title,...versionKind(t),lyrics:t.lyrics||'',style:t.style||'',presetId:t.presetId,seed:request.seed,instrumental:!!t.instrumental,...(t.instrumental?{instrumentalDuration:t.instrumentalDuration}:{}),retakeFromId:t.id,retake:{mode:'melody'},...(await copiedArt(t,dir,job.id)),metadata:{...result.metadata,retake:{from:t.id,mode:'melody'}}},{signal});
+    await store.mutate(d=>d.tracks.push(row));notify();return {trackId:row.id};
+  }
+  if(request.mode==='copy')return runCopy(job,request,t,abc,{dir,signal,onProgress,say});
+  const rate=48000,lead=0.03,at=s=>Math.max(0,Math.round(s*rate));
+  // A version has no record of its own (its audio is joined): ACE sings its score again first, and that rendering
+  // stands in for the record — a new sound is taken from it directly, a new melody is its retake.
+  const own=!!t.metadata?.ace?.session&&await aceSessionReady(request.settings.modelPath,t.metadata.ace.session);
+  const record=own?t.metadata.ace:{session:'',gain:versionGain(t)};
+  if(!(record.gain>0))throw new Error('이 곡의 음량 기록이 없어 다시 만들 수 없습니다.');
+  onProgress({stage:'원곡의 마디 위치를 확인하는 중'});
+  const origBars=await barTimes(scoreFile,t.audioPath,abc),orig=wavSamples(await readFile(t.audioPath)),total=origBars.length;
+  if(orig.rate!==rate||orig.channels!==2)throw new Error('원곡 오디오 형식이 ACE Music 출력과 다릅니다.');
+  const S=request.startBar,E=request.endBar,targets=(request.targets||[]).map(x=>({start:x.startBar,end:x.endBar}));
+  // A sound retake of several sections starts at the first of them; the take is used only inside the chosen sections.
+  const passages=[{start:S,end:E??total},...(request.mode==='audio'?targets:[])].sort((x,y)=>x.start-y.start);
+  const seconds=Math.max(0,origBars[passages[0].start]-0.12),cutFrame=Math.floor(seconds*25/2)*2;
+  const extra=[];let r;
+  if(own)r=await retakeAce({settings:request.settings,sessionId:record.session,gain:record.gain,samples:record.samples,audioPath:t.audioPath,seed:request.seed,duration:Number(t.duration)||180,...(request.mode==='score'?{abcPrefix:abcPrefixAt(abc,S)}:{seconds})},{signal,onProgress,log:say});
+  else{
+    const sung=await renderAceScore({settings:request.settings,score:abc,caption:t.style||'',lyrics:t.instrumental?'':t.lyrics||'',seed:request.seed,duration:Number(t.duration)||180,keep:request.mode==='score',stage:request.mode==='score'?'이 버전의 악보로 다시 부르는 중':'음악을 다시 만드는 중'},{signal,onProgress,log:say});
+    if(request.mode==='score'){
+      extra.push(sung.sessionId);
+      try{
+        const wav=path.join(dir,'render.wav'),take=new Float32Array(sung.raw.length);for(let i=0;i<take.length;i++)take[i]=sung.raw[i]*record.gain;
+        await writeWav24(wav,take);
+        r=await retakeAce({settings:request.settings,sessionId:sung.sessionId,gain:record.gain,audioPath:wav,seed:request.seed,duration:Number(t.duration)||180,abcPrefix:abcPrefixAt(abc,S)},{signal,onProgress,log:say});
+        await rm(wav,{force:true}).catch(()=>{});
+      }catch(error){await removeAceSessions(request.settings.modelPath,extra).catch(()=>{});throw error;}
+    }else r={raw:sung.raw,sessionId:'',score:abc};
+  }
+  let keep=false;
+  try{
+    onProgress({stage:'원곡과 이어 붙이는 중'});
+    // A cover's new take ends with its score, like the cover itself; its record keeps the full length.
+    const full=r.raw.length,coverEnd=t.metadata?.cover?request.mode==='score'?parseScore(r.score).duration:Number(t.metadata.sourceDuration):0;
+    if(coverEnd>0)r.raw=fitSamples(r.raw,coverEnd);
+    const fresh=new Float32Array(r.raw.length);for(let i=0;i<fresh.length;i++)fresh[i]=r.raw[i]*record.gain;
+    const newAbc=request.mode==='score'?r.score:abc;
+    if(request.mode==='score'&&!/^K:/m.test(newAbc))throw new Error('ACE Music이 새 악보를 돌려주지 않았습니다.');
+    // Bar starts of the new take (its own score aligned to it) where a joint needs them.
+    let freshBars=null;
+    if(request.mode==='score'||E!==null||passages.length>1||!own){
+      const raw=path.join(dir,'raw');await mkdir(raw,{recursive:true});
+      await writeFile(path.join(raw,'score.abc'),newAbc,'utf8');await writeWav24(path.join(raw,'audio.wav'),fresh);
+      freshBars=await barTimes(path.join(raw,'score.abc'),path.join(raw,'audio.wav'),newAbc);
+    }
+    const need=(list,bar,what)=>{if(list[bar]===undefined)throw new Error(`새로 만든 곡에서 ${what} 마디를 찾지 못했습니다. 「여기부터 끝까지」로 다시 시도하세요.`);return list[bar];};
+    let out,joints,score,E2=null;
+    if(request.mode==='audio'){
+      // The original before the first section sample for sample, then the take inside each section and the original
+      // between and after them, every later joint lined up on the beat.
+      // (A version's new sound is a whole new rendering: every joint, the first too, goes in on the beat.)
+      const cut=own?cutFrame*1920:at(origBars[passages[0].start]-lead),pieces=[{src:orig.samples,from:0,to:cut}];const O=own?'원곡':'이 곡',N='새 연주';
+      passages.forEach((pa,k)=>{
+        const into=k===0&&own?{src:fresh,from:cut,exact:true,fade:240,label:N}:{src:fresh,from:at(need(freshBars,pa.start,'시작')-lead),shiftIn:true,label:N};
+        pieces.push({...into,...(pa.end<total?{to:at(need(freshBars,pa.end,'끝')-lead)}:{})});
+        if(pa.end<total)pieces.push({src:orig.samples,from:at(origBars[pa.end]-lead),label:O,...(passages[k+1]?{to:at(origBars[passages[k+1].start]-lead)}:{})});
+      });
+      const joined=spliceAudio(pieces,{rate});out=joined.samples;joints=joined.joints;score=abc;
+    }else{
+      // The original before the passage, the new take from its start bar (rendered again) and, for 이 구간만, the
+      // original again from the end bar; both joints lined up on the beat.
+      const pieces=[{src:orig.samples,from:0,to:at(origBars[S]-lead)},{src:fresh,from:at(need(freshBars,S,'시작')-lead),shiftIn:true,label:'새 멜로디'}];
+      if(E!==null&&E>=total)E2=scoreBars(newAbc);
+      else if(E!==null){
+        E2=mapBar(abc,newAbc,E);
+        pieces[1].to=at(need(freshBars,E2,'끝')-lead);pieces.push({src:orig.samples,from:at(origBars[E]-lead),label:own?'원곡':'이 곡'});
+      }
+      const joined=spliceAudio(pieces,{rate});out=joined.samples;joints=joined.joints;
+      score=E===null||E>=total?newAbc:mergeScores(newAbc,abc,E2,E);
+    }
+    await rm(path.join(dir,'raw'),{recursive:true,force:true}).catch(()=>{});
+    // Only a sound retake of one passage to the end is exactly its record's audio; a joined song cannot be retaken.
+    keep=own&&request.mode==='audio'&&E===null&&passages.length===1;
+    // A new sound for one section of a kind that comes again: the take is kept beside the version (from the cut on;
+    // the source's audio is the rest), so 다른 CHORUS에도 적용 can use the same performance there.
+    let take=null;
+    if(request.mode==='audio'&&E!==null&&passages.length===1){
+      let repeats=[];try{repeats=sameSections(abc,S,E);}catch{}
+      if(repeats.length){const from=own?cutFrame*1920:0;await writeWav24(path.join(dir,'take.wav'),fresh.subarray(from*2),{rate});take={file:'take.wav',start:from/rate,...(own?{prefix:t.id}:{})};}
+    }
+    const region={mode:request.mode,startBar:S,endBar:E,...(E2!==null&&E2!==E?{newEndBar:E2}:{})};
+    if(request.mode==='audio'&&targets.length)region.copies=targets.map(x=>({start:x.start,end:x.end,sound:true}));
+    let result={samples:out,abc:score,joints};
+    if(request.mode==='score'&&targets.length){
+      // The new melody given to the other sections of its kind: sung again from the whole score with the passage in
+      // their place, and joined into this take only there.
+      const shift=E2-E,mapped=targets.map(x=>({start:x.start<S?x.start:x.start+shift,end:x.end<=S?x.end:x.end+shift}));
+      const base=path.join(dir,'base');await mkdir(base,{recursive:true});
+      await writeFile(path.join(base,'score.abc'),score,'utf8');await writeWav24(path.join(base,'audio.wav'),out);
+      const baseBars=await barTimes(path.join(base,'score.abc'),path.join(base,'audio.wav'),score);
+      const copied=await copyInto({samples:out,abc:score,bars:baseBars,passage:{start:S,end:E2},targets:mapped,gain:record.gain,t,request,dir,signal,onProgress,say});
+      await rm(base,{recursive:true,force:true}).catch(()=>{});
+      // The joints of both steps in the final song. The other sections lie outside the passage, so the song resumes
+      // there in the original: a time of the joined take before them is the same time of the original, or after the
+      // passage the original's time past the joint back into it.
+      const back=joints.find(j=>j.into==='원곡'||j.into==='이 곡'),inOriginal=x=>back&&x>=back.at?back.from+x-back.at:x;
+      result={samples:copied.samples,abc:copied.abc,joints:[...joints.map(j=>({...j,at:copiedTime(copied,j.at)})),...copied.joints.map(j=>j.into==='이 곡'?{...j,into:own?'원곡':'이 곡',from:inOriginal(j.from)}:j)].sort((x,y)=>x.at-y.at)};
+      region.at={start:keptBar(copied.layout,S),end:keptBar(copied.layout,E2)};region.copies=copied.copies;
+    }
+    out=limitAudio(result.samples,{rate,ceiling:ceilingOf(orig.samples)});
+    const audioPath=path.join(dir,'audio.wav');await writeWav24(audioPath,out,{rate});
+    await writeFile(path.join(dir,'score.abc'),result.abc.trim()+'\n','utf8');
+    await say(`다시 만들기 이음새: ${result.joints.map(x=>`${x.at.toFixed(2)}초 → ${x.into||''} ${x.from.toFixed(2)}초`).join(', ')}`);
+    const metadata={...t.metadata,seed:request.seed,ace:keep?{session:r.sessionId,gain:record.gain,...(full!==r.raw.length?{samples:full}:{})}:undefined,retake:{from:t.id,...region,joints:result.joints,gain:record.gain,...(take?{take}:{})},listeningValidated:false};
+    if(!keep)delete metadata.ace;
+    await writeFile(path.join(dir,'ace-result.json'),JSON.stringify(metadata,null,2));
+    const row=await prepareAudio({audioPath,projectId:request.projectId,title:request.title,...versionKind(t),lyrics:t.lyrics||'',style:t.style||'',presetId:t.presetId,seed:request.seed,instrumental:!!t.instrumental,...(t.instrumental?{instrumentalDuration:t.instrumentalDuration}:{}),retakeFromId:t.id,retake:{...region,...(request.what?{what:request.what}:{})},...(await copiedArt(t,dir,job.id)),metadata},{signal});
+    await store.mutate(d=>d.tracks.push(row));notify();
+    return {trackId:row.id};
+  }finally{await removeAceSessions(request.settings.modelPath,[...(keep?[]:[r.sessionId]),...extra].filter(Boolean)).catch(error=>log(error,job.id));}
+}
+// The limiter's ceiling for a joined song: the source's own peak (at least 0.89), so the kept audio is never touched
+// and the new material peaks no higher than the song already did.
+function ceilingOf(samples){let peak=0;for(let i=0;i<samples.length;i++){const a=Math.abs(samples[i]);if(a>peak)peak=a;}return Math.min(0.999,Math.max(0.89,peak));}
+// A time in the audio before copyInto in the audio after it (times outside the replaced sections).
+function copiedTime(copied,seconds){
+  for(const part of copied.timeMap)if(seconds>=part.from-1e-6&&seconds<=part.to+1e-6)return part.start+seconds-part.from;
+  return seconds;
+}
+/**
+ * 같은 이름 구간 함께 바꾸기: the song (`samples`, its score `abc` and bar starts `bars`) with every target section given
+ * the passage's melody. ACE sings the whole song again from the score with the passage copied into each target
+ * (renderAceScore), at the original's level (its gain), and only the target sections of that take are joined into the
+ * song, each joint lined up on the beat; the rest of the song stays as it was. Returns the audio, the score it plays,
+ * the copies (bars of the new score), the joints and where the kept parts moved.
+ */
+async function copyInto({samples,abc,bars,passage,targets,gain,t,request,dir,signal,onProgress,say}){
+  const rate=48000,lead=0.03,at=s=>Math.max(0,Math.round(s*rate)),{abc:score,layout,bars:count}=copyPassage(abc,passage,targets);
+  const duration=Number(t.duration)||samples.length/2/rate;
+  const r=await renderAceScore({settings:request.settings,score,caption:t.style||'',lyrics:t.instrumental?'':t.lyrics||'',seed:request.seed,duration:duration*count/Math.max(1,bars.length)},{signal,onProgress,log:say});
+  onProgress({stage:'새 멜로디 구간을 이어 붙이는 중'});
+  const sung=new Float32Array(r.raw.length);for(let i=0;i<sung.length;i++)sung[i]=r.raw[i]*gain;
+  const sub=path.join(dir,'copies');await mkdir(sub,{recursive:true});
+  await writeFile(path.join(sub,'score.abc'),score,'utf8');await writeWav24(path.join(sub,'audio.wav'),sung);
+  const sungBars=await barTimes(path.join(sub,'score.abc'),path.join(sub,'audio.wav'),score);
+  await rm(sub,{recursive:true,force:true}).catch(()=>{});
+  if(sungBars.length!==count)throw new Error('새 멜로디로 부른 노래에서 마디 위치를 찾지 못했습니다.');
+  const total=bars.length,pieces=[],timeMap=[];
+  for(const part of layout){
+    if(part.kind==='kept')pieces.push({src:samples,from:part.from?at(bars[part.from]-lead):0,...(part.to<total?{to:at(bars[part.to]-lead)}:{}),label:'이 곡',part});
+    else{const end=part.start+part.length;pieces.push({src:sung,from:part.start?at(sungBars[part.start]-lead):0,...(end<count?{to:at(sungBars[end]-lead)}:{}),shiftIn:true,label:'같은 멜로디',part});}
+  }
+  const joined=spliceAudio(pieces,{rate});
+  // Where each kept part of the song landed (for its earlier joints): it starts at the joint before it.
+  pieces.forEach((p,k)=>{if(p.part.kind!=='kept')return;const start=k?joined.joints[k-1].at:0,from=k?joined.joints[k-1].from:0;timeMap.push({from,to:p.to!==undefined?p.to/rate:Infinity,start});});
+  return {samples:joined.samples,abc:score,layout,joints:joined.joints,timeMap,copies:layout.filter(p=>p.kind==='copy').map(p=>({start:p.start,end:p.start+p.length}))};
+}
+/** 다른 구간에도 적용: a version's new passage given to the other sections of its kind, as a new version of the original. */
+async function runCopy(job,request,t,abc,{dir,signal,onProgress,say}){
+  const rate=48000,gain=versionGain(t);if(!gain)throw new Error('이 버전의 음량 기록이 없어 적용할 수 없습니다.');
+  onProgress({stage:'이 버전의 마디 위치를 확인하는 중'});
+  const bars=await barTimes(scoreOf(t),t.audioPath,abc),base=wavSamples(await readFile(t.audioPath));
+  if(base.rate!==rate||base.channels!==2)throw new Error('이 버전의 오디오 형식이 ACE Music 출력과 다릅니다.');
+  const passage={start:request.startBar,end:request.endBar},targets=request.targets.map(x=>({start:x.startBar,end:x.endBar}));
+  const copied=t.retake?.mode==='audio'?await soundInto({samples:base.samples,abc,bars,passage,targets,gain,t,request,dir,signal,onProgress,say}):await copyInto({samples:base.samples,abc,bars,passage,targets,gain,t,request,dir,signal,onProgress,say});
+  const audioPath=path.join(dir,'audio.wav');await writeWav24(audioPath,limitAudio(copied.samples,{rate,ceiling:ceilingOf(base.samples)}),{rate});
+  await writeFile(path.join(dir,'score.abc'),copied.abc.trim()+'\n','utf8');
+  await say(`다른 구간에도 적용 이음새: ${copied.joints.map(x=>`${x.at.toFixed(2)}초 → ${x.into||''} ${x.from.toFixed(2)}초`).join(', ')}`);
+  const root=store.data.tracks.find(row=>row.id===t.retakeFromId)||t;
+  const region={...t.retake,at:{start:keptBar(copied.layout,passage.start),end:keptBar(copied.layout,passage.end)},copies:copied.copies};
+  const metadata={...t.metadata,seed:request.seed,retake:{...(t.metadata?.retake||{}),from:root.id,...region,joints:copied.joints,gain,copiedFrom:t.id},listeningValidated:false};
+  delete metadata.ace;delete metadata.retake.take;
+  await writeFile(path.join(dir,'ace-result.json'),JSON.stringify(metadata,null,2));
+  const row=await prepareAudio({audioPath,projectId:request.projectId,title:request.title,...versionKind(t),lyrics:t.lyrics||'',style:t.style||'',presetId:t.presetId,seed:request.seed,instrumental:!!t.instrumental,...(t.instrumental?{instrumentalDuration:t.instrumentalDuration}:{}),retakeFromId:root.id,retake:{...region,...(request.what?{what:request.what}:{})},...(await copiedArt(t,dir,job.id)),metadata},{signal});
+  await store.mutate(d=>d.tracks.push(row));notify();
+  return {trackId:row.id};
+}
+/**
+ * 다른 구간에도 적용 for a new sound: the take the version was cut from plays on through the song, so the other
+ * sections are taken from it (same bars: a new sound keeps the score) and joined into the version on the beat.
+ * A version made before takes were kept gets its take made again from its source's record with its seed; when that
+ * take is not the one the version used (its passage differs), nothing is made.
+ */
+async function soundInto({samples,abc,bars,passage,targets,gain,t,request,dir,signal,onProgress,say}){
+  const rate=48000,lead=0.03,at=s=>Math.max(0,Math.round(s*rate)),found=await takeOf(t);
+  if(!found)throw new Error('이 버전을 만든 새 연주가 남아 있지 않아 적용할 수 없습니다.');
+  let take;
+  if(found.rebuild){
+    const src=found.src,srcBars=await barTimes(scoreOf(src),src.audioPath,abc),seconds=Math.max(0,srcBars[passage.start]-0.12);
+    onProgress({stage:'이 버전의 새 연주를 다시 불러오는 중'});
+    const r=await retakeAce({settings:request.settings,sessionId:src.metadata.ace.session,gain,samples:src.metadata.ace.samples,audioPath:src.audioPath,seed:t.metadata.seed,duration:Number(src.duration)||180,seconds},{signal,onProgress,log:say});
+    try{take=new Float32Array(r.raw.length);for(let i=0;i<take.length;i++)take[i]=r.raw[i]*gain;}
+    finally{await removeAceSessions(request.settings.modelPath,[r.sessionId]).catch(()=>{});}
+    // The version's passage must be this take's (the version is limited at the end, so compare the shapes).
+    const from=at(bars[passage.start]+0.4)*2,to=at(bars[passage.end]-0.4)*2;let xy=0,xx=0,yy=0;
+    for(let i=from;i<to;i++){const x=samples[i],y=take[i]??0;xy+=x*y;xx+=x*x;yy+=y*y;}
+    const match=xy/Math.sqrt(xx*yy||1);await say(`다시 불러온 새 연주와 이 버전의 일치도 ${match.toFixed(4)}`);
+    if(!(match>0.97))throw new Error('이 버전을 만든 새 연주를 똑같이 다시 만들지 못했습니다. 원곡에서 같은 구간을 함께 골라 다시 만드세요.');
+  }else{
+    const tail=wavSamples(await readFile(found.file)).samples,head=at(found.start)*2;
+    take=new Float32Array(head+tail.length);
+    if(head){const src=findById(store.data.tracks,found.prefix,'원곡'),pre=wavSamples(await readFile(src.audioPath)).samples;take.set(pre.subarray(0,head));}
+    take.set(tail,head);
+  }
+  onProgress({stage:'새 연주를 다른 구간에 넣는 중'});
+  const sub=path.join(dir,'take');await mkdir(sub,{recursive:true});
+  await writeFile(path.join(sub,'score.abc'),abc,'utf8');await writeWav24(path.join(sub,'audio.wav'),take);
+  const takeBars=await barTimes(path.join(sub,'score.abc'),path.join(sub,'audio.wav'),abc);
+  await rm(sub,{recursive:true,force:true}).catch(()=>{});
+  const total=bars.length,list=[...targets].sort((x,y)=>x.start-y.start),pieces=[];let pos=0;
+  for(const sec of list){
+    if(takeBars[sec.start]===undefined||(sec.end<total&&takeBars[sec.end]===undefined))throw new Error('새 연주에서 구간의 마디 위치를 찾지 못했습니다.');
+    pieces.push({src:samples,from:pos?at(bars[pos]-lead):0,to:at(bars[sec.start]-lead),label:'이 곡'});
+    pieces.push({src:take,from:at(takeBars[sec.start]-lead),...(sec.end<total?{to:at(takeBars[sec.end]-lead)}:{}),shiftIn:true,label:'새 연주'});pos=sec.end;
+  }
+  if(pos<total)pieces.push({src:samples,from:at(bars[pos]-lead),label:'이 곡'});
+  const joined=spliceAudio(pieces,{rate});
+  return {samples:joined.samples,abc,layout:[{kind:'kept',from:0,to:total,start:0}],joints:joined.joints,timeMap:[],copies:list.map(x=>({start:x.start,end:x.end,sound:true}))};
+}
+// The source's album art copied beside a new version (a replaced or deleted file of one never touches the other).
+async function copiedArt(t,dir,jobId){
+  if(!t.artPath)return {};
+  const artPath=path.join(dir,'album-art'+path.extname(t.artPath));
+  try{await copyFile(t.artPath,artPath,fsConstants.COPYFILE_EXCL);return {artPath};}catch(error){if(error.code!=='ENOENT')throw error;await log('원곡의 앨범아트 파일을 찾을 수 없어 음악만 저장합니다.',jobId);return {};}
+}
+// Songs made before scores were kept: a YuE2 song's plan score sits in replay.json beside its audio (an ACE
+// song made earlier has none). Runs once per song in the background after the window opens.
+async function findReplayScores(){
+  const found=[];
+  for(const t of store.data.tracks){
+    if(t.scoreFile||t.scoreChecked||!['song','cover'].includes(t.kind)||typeof t.audioPath!=='string')continue;
+    const file=await stat(scorePath(t.audioPath)).then(info=>info.isFile()?scorePath(t.audioPath):'',()=>'')||await extractReplayScore(t.audioPath)||'';
+    found.push([t.id,file]);
+  }
+  if(!found.length)return;
+  await store.mutate(d=>{for(const [id,file] of found){const row=d.tracks.find(x=>x.id===id);if(!row)continue;if(file)row.scoreFile=file;else row.scoreChecked=true;}});
+  if(found.some(([,file])=>file))notify();
 }
 /** A failed, cancelled, dismissed or pruned job's folder (`<project>/jobs/<job>`) unless a song uses a file in it. */
 async function removeJobFolder(job){
@@ -328,10 +678,10 @@ async function rerunJob(id){
   const job=store.data.jobs.find(item=>item.id===id);
   if(!job||!['interrupted','failed'].includes(job.status))throw new Error('다시 실행할 작업이 없습니다.');
   const request=job.request||{};let started;
-  if(job.type==='lyricsAlign')started=await actions.alignLyrics({trackId:request.trackId});
+  if(job.type==='lyricsAlign')started=await actions.alignLyrics({trackId:request.trackId,replace:request.replace===true});
   else if(job.type==='mastering')started=await actions.mastering({trackId:request.trackId,options:request.options});
   else if(job.type==='stems')started=await actions.stems({trackId:request.trackId,stemMode:request.stemMode});
-  else if(job.type==='albumArt')started=await actions.albumArt({trackId:request.trackId});
+  else if(job.type==='albumArt')started=await actions.albumArt({trackId:request.trackId,...(request.artPrompt?{prompt:request.artPrompt}:{})});
   else if(job.type==='video'){
     const pending=store.data.jobs.some(item=>item!==job&&item.type==='video'&&['queued','running','needs-confirmation'].includes(item.status)&&item.request?.outputPath===request.outputPath);
     const taken=pending||store.data.videos.some(video=>path.resolve(video.videoPath).toLowerCase()===path.resolve(request.outputPath||'').toLowerCase()&&Date.parse(video.createdAt)>Date.parse(job.createdAt));
@@ -339,9 +689,9 @@ async function rerunJob(id){
     const ffmpegPath=await resolveFfmpeg();if(!ffmpegPath)throw new Error('영상 출력에 필요한 FFmpeg를 찾을 수 없습니다.');
     started=await queue.rerun(job.id,{ffmpegPath});return {jobId:started.id};
   }else{
-    if(['generate','cover'].includes(job.type)){project(request.projectId);const engine=engines.find(e=>e.id===(job.type==='cover'?'cover':'music'));if(!engine?.available)throw new Error(engine?.message||'엔진 설치가 필요합니다.');}
+    if(['generate','cover'].includes(job.type)){project(request.projectId);const problem=engineProblem(engines,(job.type==='cover'?'cover':'music'));if(problem)throw new Error(problem);}
     // Installations run one at a time and only while nothing else runs (as when started from the settings).
-    if(['install','imageInstall'].includes(job.type)&&(queue.processing||store.data.jobs.some(item=>['install','imageInstall'].includes(item.type)&&['queued','running'].includes(item.status))))throw new Error('진행 중인 작업이 끝난 후 설치를 다시 실행하세요.');
+    if(['install','imageInstall','aceInstall'].includes(job.type)&&(queue.processing||store.data.jobs.some(item=>['install','imageInstall','aceInstall'].includes(item.type)&&['queued','running'].includes(item.status))))throw new Error('진행 중인 작업이 끝난 후 설치를 다시 실행하세요.');
     started=await queue.rerun(job.id);await removeJobFolder(job).catch(error=>log(error));return {jobId:started.id};
   }
   await queue.dismiss(job.id);await removeJobFolder(job).catch(error=>log(error));
@@ -350,10 +700,14 @@ async function rerunJob(id){
 // Generated audio is 48 kHz 24-bit stereo WAV (about 288 kB per second); job files add a little.
 const songBytes=seconds=>Math.ceil(seconds*288000*1.3);
 // The latest songs made in the app (any project; not imported), so AI lyrics avoid reusing their images and title words.
+// Recent songs the next lyrics should not repeat: songs made in the app and AI lyrics written recently (also the ones
+// never turned into a song — pressing AI 작사 again with the same request used to bring back the same song).
 function recentSongs(exclude=''){
   const own=exclude?normalizeLyrics(exclude).lyricsHash:'';
-  return store.data.tracks.filter(t=>!t.trashedAt&&t.kind!=='stem'&&t.source!=='import'&&!t.instrumental&&typeof t.lyrics==='string'&&t.lyrics.trim()&&(!exclude||normalizeLyrics(t.lyrics).lyricsHash!==own))
-    .sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||''))).filter((t,i,rows)=>rows.findIndex(r=>r.title===t.title)===i).slice(0,8)
+  const songs=store.data.tracks.filter(t=>!t.trashedAt&&t.kind!=='stem'&&t.source!=='import'&&!t.instrumental).map(t=>({title:t.title,lyrics:t.lyrics,at:t.createdAt}));
+  const written=store.data.jobs.filter(j=>j.type==='lyrics'&&j.status==='completed'&&j.result&&typeof j.result==='object').map(j=>({title:j.result.title,lyrics:j.result.lyrics,at:j.finishedAt||j.createdAt}));
+  return [...songs,...written].filter(t=>typeof t.title==='string'&&typeof t.lyrics==='string'&&t.lyrics.trim()&&(!exclude||normalizeLyrics(t.lyrics).lyricsHash!==own))
+    .sort((a,b)=>String(b.at||'').localeCompare(String(a.at||''))).filter((t,i,rows)=>rows.findIndex(r=>r.title===t.title)===i).slice(0,8)
     .map(t=>({title:t.title,excerpt:[...new Set(t.lyrics.split(/\r?\n/).map(line=>line.trim()).filter(line=>line&&!/^\[.*\]$/.test(line)))].join(' / ').slice(0,360)}));
 }
 async function workdir(projectId,jobId){const p=projectRecord(projectId);const dir=path.join(p.directory,'jobs',jobId);await ensureSpace(dir,256*1024*1024);return dir;}
@@ -362,6 +716,8 @@ async function prepareAudio({audioPath,projectId,title,...metadata},{signal}={})
   const parsed=await parseFile(audioPath,{duration:true});
   if(!parsed.format.duration||!parsed.format.codec)throw new Error('재생 가능한 오디오 데이터를 확인하지 못했습니다.');
   const row={id:id(),projectId,title,createdAt:new Date().toISOString(),audioPath,duration:parsed.format.duration,...metadata};
+  // The engine's score (score.abc beside a generated song or cover) opens in 악보 보기.
+  if(['song','cover'].includes(metadata.kind)&&await stat(scorePath(audioPath)).then(info=>info.isFile(),()=>false))row.scoreFile=scorePath(audioPath);
   if(signal?.aborted)throw new Error('작업이 취소되었습니다.');
   return row;
 }
@@ -378,7 +734,33 @@ async function existingVocalStem(t){
   }
   return null;
 }
-async function analyzeTrackTiming(t,{settings,dir,signal,onProgress,jobId}){
+// The separated vocal of exactly this file (same timeline and level), shared by lyric analysis and vocal de-essing:
+// separated once with the SW model and kept in the vocal cache (its key is remembered on the song for deletion).
+async function separateVocal(t,{settings,dir,signal,onProgress,jobId,label}){
+  const key=await vocalCache().key(t.audioPath,LYRIC_VOCAL_MODEL);
+  if(!(t.vocalCacheKeys||[]).includes(key))await store.mutate(()=>{t.vocalCacheKeys=[...new Set([...(t.vocalCacheKeys||[]),key])];});
+  const cached=await vocalCache().get(key);if(cached)return cached;
+  const stemDir=path.join(dir,'separated-vocal');await mkdir(stemDir,{recursive:true});
+  try{
+    await releaseAce();
+    onProgress({stage:label});
+    const separated=await runEngine({operation:'stems',stemMode:'multi',singleStem:'Vocals',audioPath:t.audioPath,outputDir:stemDir,settings},{runner,signal,onProgress:event=>onProgress({...event,stage:label+' · '+event.stage}),log:message=>log(message,jobId)});
+    const file=separated.stems.find(item=>stemLabel(item)==='Vocal');if(!file)throw new Error('분리된 보컬 파일이 없습니다.');
+    if(!inside(await realpath(stemDir),await realpath(file)))throw new Error('분리된 보컬 파일이 작업 폴더 밖에 있습니다.');
+    signal.throwIfAborted();return await vocalCache().put(key,file);
+  }finally{await rm(stemDir,{recursive:true,force:true}).catch(error=>log(error,jobId));}
+}
+// De-essing works on the vocal of this very file: a Vocal stem the user extracted from it, or the cached separation.
+// (A mastered copy's source has another level, so unlike lyric analysis the source's stems do not serve.)
+async function masteringVocal(t){
+  const stems=store.data.tracks.filter(item=>!item.trashedAt&&item.kind==='stem'&&item.parentId===t.id&&stemLabel(item.audioPath)==='Vocal').sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+  for(const stem of stems){try{if((await stat(stem.audioPath)).isFile())return stem.audioPath;}catch{}}
+  try{return await vocalCache().get(await vocalCache().key(t.audioPath,LYRIC_VOCAL_MODEL));}catch{return null;}
+}
+// replace: every start is found anew, confirmed ones included (자동으로 다시 맞추기 on confirmed timing); the saved timing
+// stays until the new one is stored, so a cancelled or failed analysis loses nothing.
+async function analyzeTrackTiming(t,{settings,dir,signal,onProgress,jobId,replace=false}){
+    const keepFrom=replace?null:t.lyricTiming;
     const lyrics=t.lyrics||'';
     const sourceDuration=(await parseFile(t.audioPath,{duration:true})).format.duration;
     const normalized=normalizeLyrics(lyrics);
@@ -388,37 +770,21 @@ async function analyzeTrackTiming(t,{settings,dir,signal,onProgress,jobId}){
     if(unsupported){
       const old=t.lyricTiming;
       const cues=normalized.lines.map(line=>({...line,start:null,end:null,status:'unmatched',reasons:[unsupported]}));
-      const timing=preserveManualStarts({lyricsHash:normalized.lyricsHash,duration:sourceDuration,cues,automation:{version:2,timingMode:'line-starts',needsConfirmation:cues.map(cue=>cue.lineId),message:unsupported},analyzedAt:new Date().toISOString()},old);
+      const timing=preserveManualStarts({lyricsHash:normalized.lyricsHash,duration:sourceDuration,cues,automation:{version:2,timingMode:'line-starts',needsConfirmation:cues.map(cue=>cue.lineId),message:unsupported},analyzedAt:new Date().toISOString()},keepFrom);
       try{signal.throwIfAborted();await store.mutate(()=>{t.lyricTiming=timing;});signal.throwIfAborted();}catch(error){t.lyricTiming=old;await store.save();throw error;}return timing;
     }
     let audioPath=t.audioPath;
-    const temporaryStem=path.join(dir,'analysis-vocals');
-    try{
     const vocal=await existingVocalStem(t);
     if(vocal){onProgress({stage:'추출해 둔 보컬 Stem으로 가사 분석 준비 중'});audioPath=vocal.audioPath;}
-    else if(settings.stemPython){
-      // Separate once per song: the vocal is kept in the cache for later re-analysis and video retries.
-      const cacheKey=await vocalCache().key(t.audioPath,settings.stemModel||'');
-      // Remembered on the song so its separated vocal is removed when the song is permanently deleted.
-      t.vocalCacheKeys=[...new Set([...(t.vocalCacheKeys||[]),cacheKey])];
-      const cached=await vocalCache().get(cacheKey);
-      if(cached){onProgress({stage:'저장된 보컬로 가사 분석 준비 중'});audioPath=cached;}
-      else{
-        const stemDir=temporaryStem;await mkdir(stemDir,{recursive:true});
-        onProgress({stage:'가사 분석용 보컬 분리 중'});
-        const separated=await runEngine({operation:'stems',stemMode:'two',singleStem:'Vocals',audioPath:t.audioPath,outputDir:stemDir,settings:settings},{runner,signal,onProgress:event=>onProgress({...event,stage:'가사 분석용 보컬 · '+event.stage}),log:message=>log(message,jobId)});
-        const separatedVocal=separated.stems.find(file=>stemLabel(file)==='Vocal');if(!separatedVocal)throw new Error('가사 분석에 사용할 보컬 파일이 없습니다.');
-        if(!inside(await realpath(stemDir),await realpath(separatedVocal)))throw new Error('가사 분석용 보컬 파일이 작업 폴더 밖에 있습니다.');
-        signal.throwIfAborted();audioPath=await vocalCache().put(cacheKey,separatedVocal);
-      }
-    }
-    const timing=preserveManualStarts(await alignTrackLyrics({audioPath,lyrics,previousTiming:t.lyricTiming,duration:sourceDuration,outputDir:dir,packageRoot:settings.modelPath,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,jobId)}),t.lyricTiming);
+    // Separate once per song: the vocal is kept in the cache for later re-analysis, video retries and de-essing.
+    else if(settings.stemPython)audioPath=await separateVocal(t,{settings,dir,signal,onProgress,jobId,label:'가사 분석용 보컬 분리 중'});
+    await releaseAce();
+    const timing=preserveManualStarts(await alignTrackLyrics({audioPath,lyrics,previousTiming:keepFrom,duration:sourceDuration,outputDir:dir,packageRoot:settings.modelPath,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,jobId)}),keepFrom);
     if(signal.aborted)throw new Error('작업이 취소되었습니다.');
     if(hashLyrics(t.lyrics||'')!==timing.lyricsHash)throw new Error('분석 중 가사가 변경되었습니다. 다시 분석하세요.');
     const previous=t.lyricTiming;
     try{await store.mutate(()=>{t.lyricTiming=timing;});signal.throwIfAborted();}catch(error){t.lyricTiming=previous;await store.save();throw error;}
     return timing;
-    }finally{await rm(temporaryStem,{recursive:true,force:true}).catch(error=>log(error,jobId));}
 }
 async function runJob(job,signal,onProgress){
   const request=job.request;
@@ -434,6 +800,7 @@ async function runJob(job,signal,onProgress){
       },onFailure:async failure=>{failure.title=track(failure.trackId).title;await log(`가사 분석 실패 · ${failure.title}: ${failure.message}`,job.id);}});
       prepared=await videoPreflight(request.trackIds.map(track),request.options.mode);
       if(!prepared.renderReady)return {awaitingConfirmation:true,trackIds:[...new Set([...prepared.needsConfirmation,...prepared.needsAlignment])],alignmentFailures,playlistId:request.playlistId};
+      await releaseAce();
       result=await renderPlaylistVideo({tracks:prepared.tracks,options:request.options,outputPath:request.outputPath,overwrite:request.overwrite===true,ffmpegPath:request.ffmpegPath,backgroundPath:request.backgroundPath,workDir:path.join(app.getPath('userData'),'video-jobs',job.id)},{signal,onProgress,log:message=>log(message,job.id)});
       // The file is written: from here the job finishes even if a cancel arrives late.
       row={id:id(),playlistId:request.playlistId,title:request.title,createdAt:new Date().toISOString(),...result};
@@ -452,13 +819,28 @@ async function runJob(job,signal,onProgress){
     }
   }
   if(request.operation==='install'){
-    const option=installationOptions(await inspectSystem(request.settings.modelPath),request.settings).find(x=>x.id===request.optionId);
+    installedParts=await inspectParts(request.settings);
+    const option=installationOptions(await inspectSystem(request.settings.modelPath),{...request.settings,installedParts}).find(x=>x.id===request.optionId);
     const receipt=installs[request.optionId];
     const existing=await recommendedBundleInstalled({option,receipt,settings:request.settings,runner});
     const result=existing?receipt.result:await installRuntime({option,settings:request.settings,engineDirectory:path.dirname(runner),signal,onProgress,log:message=>log(message,job.id)});
     await ensureLyricRuntime({packageRoot:request.settings.modelPath,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,job.id)});
-    await store.mutate(d=>{for(const key of ['runtimePlatform','runtimeArch','musicBackend','nativeBackend','nativeExecutable','audioCppModelRoot','backbonePath','vaePath','transcriberPath','stemPython','stemDevice','stemModel','ffmpegPath','engineSelection'])if(result[key])d.settings[key]=result[key];d.settings.installedModelId=request.optionId;});
+    await store.mutate(d=>{const previous=d.settings.engineSelection;for(const key of ['runtimePlatform','runtimeArch','musicBackend','nativeBackend','nativeExecutable','audioCppModelRoot','backbonePath','vaePath','transcriberPath','stemPython','stemDevice','stemModel','ffmpegPath','engineSelection'])if(result[key])d.settings[key]=result[key];d.settings.installedModelId=request.optionId;keepOptionalMusic(d.settings,previous);});
     clearEngineProbes();await refreshEngines();return result;
+  }
+  if(request.operation==='aceInstall'){
+    installedParts=await inspectParts(request.settings);
+    const option=aceInstallOption(await inspectSystem(request.settings.modelPath),{installed:false,parts:installedParts,modelPath:request.settings.modelPath});
+    if(!option.supported)throw new Error(option.reason);
+    // Only parts beside ACE Music are missing: the engine itself is left as it is.
+    option.ready=installedParts.aceRuntime&&installedParts.aceModels&&!!engines.find(e=>e.engineId==='ace-music')?.available;
+    const result=await installAce({option,settings:request.settings,engineDirectory:path.dirname(runner),signal,onProgress,log:message=>log(message,job.id)});
+    await ensureLyricRuntime({packageRoot:request.settings.modelPath,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,job.id)});
+    // The engine just installed makes songs and covers from now on (사용할 엔진 switches back); adding missing parts
+    // beside a working YuE2 keeps the choice. The Stem runtime settings come along when there
+    // were none yet.
+    await store.mutate(d=>{for(const [key,value] of Object.entries(result.settings||{}))if(!d.settings[key])d.settings[key]=value;const keeps=role=>option.ready&&!!engines.find(e=>e.id===role&&!e.optional)?.available;d.settings.engineSelection={...d.settings.engineSelection,...(keeps('music')?{}:{music:'ace-music'}),...(keeps('cover')?{}:{cover:'ace-cover'})};});
+    clearEngineProbes();await refreshEngines();return {installed:true};
   }
   if(request.operation==='imageInstall'){
     const result=await installImageVariant({root:store.data.settings.modelPath,system,variantId:request.variantId,signal,onProgress,log:message=>log(message,job.id)});
@@ -470,13 +852,19 @@ async function runJob(job,signal,onProgress){
   }
   const dir=await workdir(request.storageProjectId||request.projectId,job.id);
   if(request.operation==='lyricsAlign'){
-    const t=track(request.trackId);const timing=await analyzeTrackTiming(t,{settings:request.settings,dir,signal,onProgress,jobId:job.id});
+    const t=track(request.trackId);const timing=await analyzeTrackTiming(t,{settings:request.settings,dir,signal,onProgress,jobId:job.id,replace:request.replace===true});
     return {trackId:t.id,lyricTiming:true,...(timing.automation.needsConfirmation.length?{awaitingConfirmation:true,trackIds:[t.id]}:{})};
+  }
+  // The mastering window's vocal for de-essing, separated in the GPU lane like every other engine job.
+  if(request.operation==='masteringVocal'){
+    const t=track(request.trackId);await separateVocal(t,{settings:request.settings,dir,signal,onProgress,jobId:job.id,label:'디에싱용 보컬 분리 중'});return {trackId:t.id};
   }
   if(request.operation==='mastering'){
     const source=track(request.trackId);let row,committed=false;
     try{
-      const result=await masterAudio({audioPath:source.audioPath,outputDir:dir,options:request.options,ffmpegPath:request.settings.ffmpegPath},{signal,onProgress,log:message=>log(message,job.id)});
+      let vocalPath;
+      if(request.options?.deess?.enabled&&request.settings.stemPython)vocalPath=await masteringVocal(source)||await separateVocal(source,{settings:request.settings,dir,signal,onProgress,jobId:job.id,label:'디에싱용 보컬 분리 중'});
+      const result=await masterAudio({audioPath:source.audioPath,vocalPath,outputDir:dir,options:request.options,ffmpegPath:request.settings.ffmpegPath,settings:request.settings,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,job.id)});
       if(!inside(await realpath(dir),await realpath(result.audioPath)))throw new Error('마스터링 결과 경로가 잘못되었습니다.');
       let artPath;
       if(source.artPath){
@@ -501,6 +889,7 @@ async function runJob(job,signal,onProgress){
       throw error;
     }
   }
+  if(request.operation==='retake')return runRetake(job,request,{dir,signal,onProgress});
   if(request.operation==='youtubeExtract')return youtubeImporter.extract(request.url,{signal,onProgress,log:message=>log(message,job.id)});
   if(request.operation==='youtubeImport'){
     const origin=findById(store.data.jobs,request.extractionJobId,'추출 결과');
@@ -541,15 +930,17 @@ async function runJob(job,signal,onProgress){
     return {planned:plan.map(({title,style})=>({title,style})),jobIds:jobs.map(item=>item.id)};
   }
   if(request.operation==='albumArt'){
-    const agents=await settledAgents();if(!agents.imageAgent)throw new Error(agents.imageReason);
+    // A typed description needs only the image engine: no agent writes one.
+    const agents=await settledAgents(),typed=!!request.artPrompt;
+    if(!agents.imageAgent&&!(typed&&agents.imageManual))throw new Error(agents.imageReason||'앨범아트 설명을 입력하세요.');
     const t=track(request.trackId);
     // The replaced album art file is removed unless another song uses it (no leftover images).
     const previous=t.artPath;
-    if(request.settings.imageEngine==='local'){const artPath=await localArt(t,request.settings,{dir,signal,onProgress,jobId:job.id});await store.mutate(()=>{t.artPath=artPath;});await releaseFile(store,t,previous).catch(error=>log(error,job.id));return {trackId:t.id};}
+    if(request.settings.imageEngine==='local'){const artPath=await localArt(t,request.settings,{dir,signal,onProgress,jobId:job.id,prompt:request.artPrompt});await store.mutate(()=>{t.artPath=artPath;if(typed)t.artPrompt=request.artPrompt;});await releaseFile(store,t,previous).catch(error=>log(error,job.id));return {trackId:t.id};}
     await assertSubscription('codex');
-    const artPath=await generateArt({...t,model:request.settings.imageModel,reasoningEffort:request.settings.imageReasoning,cwd:dir,signal,onProgress});
+    const artPath=await generateArt({...t,model:request.settings.imageModel,reasoningEffort:request.settings.imageReasoning,cwd:dir,signal,onProgress,...(typed?{description:request.artPrompt}:{})});
     if(signal.aborted)throw new Error('작업이 취소되었습니다.');
-    await store.mutate(()=>{t.artPath=artPath;});await releaseFile(store,t,previous).catch(error=>log(error,job.id));return {trackId:t.id};
+    await store.mutate(()=>{t.artPath=artPath;if(typed)t.artPrompt=request.artPrompt;});await releaseFile(store,t,previous).catch(error=>log(error,job.id));return {trackId:t.id};
   }
   const result=await runEngine({...request,outputDir:dir},{runner,signal,onProgress,log:message=>log(message,job.id)});
   if(signal.aborted)throw new Error('작업이 취소되었습니다.');
@@ -582,6 +973,7 @@ async function localArt(t,settings,{dir,signal,onProgress,jobId,prompt:planned})
   }
   await log(`앨범아트 설명문: ${prompt}`,jobId);
   let rendered;
+  await releaseAce();
   try{rendered=await generateLocalImage({root:store.data.settings.modelPath,system,variantId:settings.localImageModel,prompt,output:path.join(dir,`album-art-${id()}.png`),signal,onProgress,log:message=>log(message,jobId)});}
   catch(error){await refreshEngines().catch(()=>{});throw error;}// a removed corrupt file shows as not installed
   const {output,seconds}=rendered;
@@ -601,6 +993,7 @@ async function saveSettings(payload){
   if(typeof payload.projectPath==='string')next.projectPath=payload.projectPath.trim();
   if(typeof payload.autoAlbumArt==='boolean')next.autoAlbumArt=payload.autoAlbumArt;
   if(payload.imageEngine!==undefined){if(!['agent','local'].includes(payload.imageEngine))throw new Error('이미지 생성 엔진은 로컬 모델 또는 에이전트 중에서 선택하세요.');next.imageEngine=payload.imageEngine;}
+  if(payload.imageDescription!==undefined){if(!['agent','manual'].includes(payload.imageDescription))throw new Error('이미지 설명은 AI가 작성 또는 직접 입력 중에서 선택하세요.');next.imageDescription=payload.imageDescription;}
   if(payload.localImageModel!==undefined&&payload.localImageModel!==store.data.settings.localImageModel){if(!localImage.checked||!localImage.installed.includes(payload.localImageModel))await refreshLocalImage();if(!localImage.installed.includes(payload.localImageModel))throw new Error('설치된 로컬 이미지 모델만 선택할 수 있습니다.');next.localImageModel=payload.localImageModel;}
   if(payload.lyricBannedWords!==undefined){if(!Array.isArray(payload.lyricBannedWords))throw new Error('가사 금지어 목록이 올바르지 않습니다.');const words=cleanBannedWords(payload.lyricBannedWords);if(words.length>200)throw new Error('가사 금지어는 200개까지 등록할 수 있습니다.');if(words.some(word=>word.length>30))throw new Error('가사 금지어는 한 단어에 30자까지 입력할 수 있습니다.');next.lyricBannedWords=words;}
   if(payload.defaultCount!==undefined){const n=Number(payload.defaultCount);if(!Number.isInteger(n)||n<1)throw new Error('생성 개수는 1곡 이상으로 입력하세요.');next.defaultCount=n;}
@@ -690,13 +1083,13 @@ const actions={
     if(store.data.jobs.some(j=>j.request?.trackId===t.id&&j.type==='lyricsAlign'&&['queued','running'].includes(j.status)))throw new Error('이미 가사 시간을 분석 중입니다.');
     // Lyrics the analysis does not support are refused here (no job that would only save empty timing).
     const support=lyricAlignmentSupport({lines:normalized.lines,duration:Number(t.duration)});if(!support.supported)throw new Error(support.reason);
-    // Confirmed timing (uploaded LRC/SRT or checked lines) is never re-analysed: nothing is open.
-    const saved=t.lyricTiming;
-    if(saved?.lyricsHash===normalized.lyricsHash&&saved.cues?.length===normalized.lines.length&&saved.cues.every(cue=>['manual','automatic'].includes(cue.status)))throw new Error('모든 줄의 시작점이 확정되어 있어 다시 맞출 줄이 없습니다. 바꿀 줄은 시작점 손잡이로 옮겨 확정해 주세요.');
+    // Confirmed timing (uploaded LRC/SRT or checked lines) is analysed again only when the user agreed to lose it (replace).
+    const saved=t.lyricTiming,replace=p.replace===true;
+    if(!replace&&saved?.lyricsHash===normalized.lyricsHash&&saved.cues?.length===normalized.lines.length&&saved.cues.every(cue=>['manual','automatic'].includes(cue.status)))throw new Error('모든 줄의 시작점이 확정되어 있습니다. 처음부터 다시 맞추려면 이 곡의 「가사 시간 조정」에서 「자동으로 다시 맞추기」를 누르세요.');
     // A new analysis replaces earlier ones still waiting for this song's confirmation.
     const superseded=store.data.jobs.filter(j=>j.type==='lyricsAlign'&&j.status==='needs-confirmation'&&j.request?.trackId===t.id);
     if(superseded.length)await store.mutate(()=>{for(const j of superseded){j.status='completed';j.stage='새 분석으로 대체됨';j.result={...j.result,awaitingConfirmation:false};}});
-    const [job]=await queue.add([{operation:'lyricsAlign',trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),title:t.title+' · 가사 시간 분석',settings:{...store.data.settings}}]);return {jobId:job.id};
+    const [job]=await queue.add([{operation:'lyricsAlign',trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),title:t.title+' · 가사 시간 분석',...(replace?{replace:true}:{}),settings:{...store.data.settings}}]);return {jobId:job.id};
   },
   // Confirmed starts are kept as soon as they are confirmed; the review (and a waiting video) finishes only
   // with saveLyricTiming once every line is confirmed.
@@ -733,6 +1126,84 @@ const actions={
     const presets=p.presets.map(item=>{const name=requiredString(item?.name,'프리셋 이름',40);validateVideoOptions(item.options);return {name,options:pickVideoOptions(item.options)};});
     if(new Set(presets.map(item=>item.name)).size!==presets.length)throw new Error('같은 이름의 프리셋이 있습니다.');
     await store.mutate(data=>{data.settings.videoPresets=presets;});notify();return presets;
+  },
+  // 악보 보기: the engine's ABC score of a song (a mastered copy shows its source's), parsed into timed notes.
+  trackScore:async p=>{
+    const t=track(p?.trackId),file=scoreOf(t);if(!file)throw new Error('이 곡에는 악보가 없습니다. YuE2와 ACE Music으로 만든 곡에 악보가 함께 저장됩니다.');
+    const abc=await readFile(file,'utf8').catch(()=>{throw new Error('악보 파일을 찾지 못했습니다. 곡 폴더가 옮겨졌거나 지워졌을 수 있습니다.');});
+    const parsed=parseScore(abc);if(!parsed.voices.some(v=>v.notes.length))throw new Error('악보에 읽을 수 있는 음표가 없습니다.');
+    const source=store.data.tracks.find(x=>x.scoreFile===file)||t,sync=await scoreSync(file,source.audioPath,parsed).catch(error=>{void log(error,'score');return {reason:'악보와 음원의 시간을 맞추지 못해 엔진이 계획한 시간 그대로 보여 드립니다.'};});
+    // 코드 반주 is made from the chord symbols after the alignment (which reads only the engine's own notes).
+    const shown=withAccompaniment(parsed),staff=staffAbc(abc,shown);
+    return {title:t.title,abc,staffAbc:staff.abc,staffVoices:staff.voices,parsed:sync.knots?warpScore(shown,sync.knots):shown,sync:sync.knots||null,syncNote:sync.reason||'',engine:source?.metadata?.engine==='ace-music'?'ACE Music':'YuE2',retake:await retakeState(t,abc,!!sync.knots)};
+  },
+    // 구간 다시 만들기: ACE Music songs get a new take of the chosen bars (or from a bar to the end); YuE2 songs can only be
+  // made again as a whole with the same melody (its engine has no retake).
+  retakeTrack:async p=>{
+    const t=track(p?.trackId),abc=await readFile(scoreOf(t),'utf8').catch(()=>''),state=await retakeState(t,abc,true);
+    const live=store.data.jobs.find(job=>job.type==='retake'&&job.request?.trackId===t.id&&['queued','running'].includes(job.status));
+    if(live)throw new Error('이 곡의 다시 만들기가 이미 대기열에 있습니다. 끝난 뒤 다시 시도하세요.');
+    // The other sections chosen to change with the passage, by their start bars (each must be a whole section of the
+    // same kind as the passage).
+    const pick=(start,end)=>{
+      const list=Array.isArray(p.targets)?[...new Set(p.targets.map(Number))]:[];if(!list.length)return [];
+      const others=sameSections(abc,start,end);
+      return list.map(bar=>{const o=others.find(x=>x.start===bar);if(!o)throw new Error('함께 바꿀 구간은 고른 구간과 이름이 같은 구간이어야 합니다.');return {startBar:o.start,endBar:o.end};});
+    };
+    const root=store.data.tracks.find(row=>row.id===t.retakeFromId&&!row.trashedAt)||t;
+    const title=()=>{const head=`${root.title} (다시 만들기 `;let n=0;for(const row of store.data.tracks)if(typeof row.title==='string'&&row.title.startsWith(head))n=Math.max(n,Number(row.title.slice(head.length).match(/^(\d+)\)/)?.[1])||0);return `${head}${n+1})`;};
+    // What is made, in the song's own words (「CHORUS 1」, 「CHORUS 1·2」): shown while it is made and on the version.
+    const what=(start,end,targets=[])=>{
+      let all=[];try{all=sectionRanges(abc);}catch{}
+      const name=r=>{const same=all.filter(x=>x.kind===r.kind);return r.name.toUpperCase().replace(/\s*\d+$/,'')+(same.length>1?` ${same.indexOf(r)+1}`:'');};
+      const hit=all.filter(r=>r.start<(end??Infinity)&&r.end>start),also=all.filter(r=>targets.some(x=>x.startBar===r.start));
+      return [...new Set([...hit,...also])].sort((a,b)=>a.start-b.start).map(name).join(' · ').slice(0,120);
+    };
+    if(p.mode==='copy'){
+      const offer=state.copy;if(!offer)throw new Error('이 곡에는 다른 구간에 적용할 새 멜로디가 없습니다.');
+      if(!offer.available)throw new Error(offer.reason);
+      const targets=pick(offer.passage.start,offer.passage.end);if(!targets.length)throw new Error('적용할 구간을 하나 이상 고르세요.');
+      await ensureSpace(project(t.projectId).directory,songBytes(Number(t.duration)||240)*3);
+      return queue.add([{operation:'retake',trackId:t.id,projectId:t.projectId,mode:'copy',startBar:offer.passage.start,endBar:offer.passage.end,targets,what:what(offer.passage.start,offer.passage.end,targets),seed:randomInt(0,2147483647),title:title(),settings:{...store.data.settings}}]);
+    }
+    if(!state.available)throw new Error(state.reason||'이 곡은 다시 만들 수 없습니다.');
+    const mode=state.engine==='yue2'?'melody':p.mode;
+    let startBar=0,endBar=null,targets=[];
+    if(state.engine==='ace'){
+      if(!['audio','score'].includes(mode))throw new Error('다시 만드는 방식을 선택하세요.');
+      startBar=Number(p.startBar);endBar=p.endBar===null||p.endBar===undefined?null:Number(p.endBar);
+      if(!Number.isInteger(startBar)||startBar<0||startBar>=state.bars)throw new Error('다시 만들 구간의 시작 마디가 올바르지 않습니다.');
+      if(endBar!==null&&(!Number.isInteger(endBar)||endBar<=startBar||endBar>state.bars))throw new Error('다시 만들 구간의 끝 마디가 올바르지 않습니다.');
+      if(endBar!==null)targets=pick(startBar,endBar);
+      else if(Array.isArray(p.targets)&&p.targets.length)throw new Error('「여기부터 끝까지」에서는 다른 구간을 함께 고를 수 없습니다.');
+      if(endBar===state.bars&&!targets.length)endBar=null;
+      if(mode==='score'&&!state.starts.includes(startBar))throw new Error('멜로디를 다시 쓰는 구간은 악보 줄의 시작 마디에서만 시작할 수 있습니다.');
+    }
+    await ensureSpace(project(t.projectId).directory,songBytes(Number(t.duration)||240)*(targets.length&&mode==='score'?4:2));
+    return queue.add([{operation:'retake',trackId:t.id,projectId:t.projectId,mode,startBar,endBar,...(targets.length?{targets}:{}),...(state.engine==='ace'?{what:endBar===null?`${startBar+1}마디부터 끝까지`:what(startBar,endBar,targets)}:{}),seed:randomInt(0,2147483647),title:title(),settings:{...store.data.settings}}]);
+  },
+  // Score exports: the ABC as written, a MIDI file (voices and 코드 반주) or a print PDF of the staff the window drew.
+  exportScore:async p=>{
+    const t=track(p?.trackId),file=scoreOf(t);if(!file)throw new Error('이 곡에는 악보가 없습니다.');
+    const format=['abc','mid','pdf'].includes(p?.format)?p.format:null;if(!format)throw new Error('내보낼 형식을 선택하세요.');
+    const names={abc:['ABC 악보','abc'],mid:['MIDI','mid'],pdf:['PDF 악보','pdf']}[format];
+    const folder=store.data.settings.scoreDirectory&&await stat(store.data.settings.scoreDirectory).then(info=>info.isDirectory(),()=>false)?store.data.settings.scoreDirectory:app.getPath('documents');
+    const result=await dialog.showSaveDialog(window,{title:`${names[0]} 내보내기`,defaultPath:path.join(folder,fileSafe(t.title)+'.'+names[1]),filters:[{name:names[0],extensions:[names[1]]}]});
+    if(result.canceled||!result.filePath)return null;
+    const abc=await readFile(file,'utf8');
+    if(format==='abc')await writeFile(result.filePath,abc,'utf8');
+    else if(format==='mid')await writeFile(result.filePath,scoreMidi({...withAccompaniment(parseScore(abc)),title:t.title}));
+    else {
+      const pages=Array.isArray(p.svg)?p.svg.filter(x=>typeof x==='string'&&x.startsWith('<svg')).slice(0,400):[];if(!pages.length)throw new Error('악보 그림을 만들지 못했습니다.');
+      const escaped=String(t.title).replace(/[<&>]/g,c=>({'<':'&lt;','&':'&amp;','>':'&gt;'})[c]);
+      const html=`<!doctype html><meta charset="utf-8"><title>${escaped}</title><style>@page{size:A4;margin:14mm 12mm}body{margin:0;font-family:"Malgun Gothic",sans-serif;color:#111}h1{font-size:17px;margin:0 0 2px}p{font-size:10px;color:#555;margin:0 0 10px}svg{display:block;width:100%;height:auto;break-inside:avoid;page-break-inside:avoid;color:#111}</style><h1>${escaped}</h1><p>Boks Music · ${p.meta?String(p.meta).replace(/[<&>]/g,''):''}</p>${pages.join('')}`;
+      const page=path.join(appPaths.temp,`score-${randomUUID()}.html`);await writeFile(page,html,'utf8');
+      const printer=new BrowserWindow({show:false,webPreferences:{sandbox:true,javascript:false}});
+      try{await printer.loadFile(page);await writeFile(result.filePath,await printer.webContents.printToPDF({pageSize:'A4',printBackground:true,margins:{marginType:'none'}}));}
+      finally{printer.destroy();await rm(page,{force:true});}
+    }
+    await store.mutate(d=>{d.settings.scoreDirectory=path.dirname(result.filePath);});
+    return {fileName:path.basename(result.filePath)};
   },
   exportLyricTiming:async p=>{
     const t=track(p?.trackId),text=lyricSubtitles(t);
@@ -805,25 +1276,31 @@ const actions={
     // Planned instrumentals (AI instrumental planning): one job per planned track with its own title, style and art description.
     if(Array.isArray(p.tracks)){
       if(!p.tracks.length)throw new Error('생성할 곡이 없습니다.');
-      const duration=validateInstrumentalDuration(p.instrumentalDuration);project(p.projectId);
-      const engine=engines.find(e=>e.id==='music');if(!engine?.available)throw new Error(engine?.message||'엔진 설치가 필요합니다.');
+      const problem=engineProblem(engines,'music');if(problem)throw new Error(problem);const engine=selectedEngineState(engines,'music');
+      const duration=validateInstrumentalDuration(p.instrumentalDuration,engine.engineId);project(p.projectId);
       for(const row of p.tracks){assertYue2Input(row.style,'',true);requiredString(row.title,'제목',200);requiredString(row.style,'Style');}
       await ensureSpace(project(p.projectId).directory,p.tracks.length*songBytes(duration));
       const seeds=new Set();while(seeds.size<p.tracks.length)seeds.add(randomInt(0,2147483647));
       return queue.add([...seeds].map((seed,i)=>({projectId:p.projectId,instrumental:true,instrumentalDuration:duration,operation:'generate',title:p.tracks[i].title.trim(),style:p.tracks[i].style.trim(),lyrics:'',seed,...(p.tracks[i].art?{artPrompt:p.tracks[i].art}:{}),settings:{...store.data.settings}})));
     }
     assertYue2Input(p.style,p.lyrics,!!p.instrumental);
-    if(p.instrumental)p={...p,instrumentalDuration:validateInstrumentalDuration(p.instrumentalDuration)};
     project(p.projectId);const style=requiredString(p.style,'Style');const title=typeof p.title==='string'&&p.title.trim()?requiredString(p.title,'제목',200):'새로운 곡';
     // No upper limit (user decision 2026-10-30): every song is its own queued job; the disk must hold them all.
     const count=Number(p.count??store.data.settings.defaultCount);if(!Number.isInteger(count)||count<1)throw new Error('생성 개수는 1곡 이상으로 입력하세요.');
-    await ensureSpace(project(p.projectId).directory,count*songBytes(p.instrumental?Number(p.instrumentalDuration)||240:300));
+    await ensureSpace(project(p.projectId).directory,count*songBytes(p.instrumental?Number(p.instrumentalDuration)||240:Math.max(300,(Number(p.instrumentalDuration)||0)+120)));
     const lyrics=p.instrumental?'':requiredString(p.lyrics,'가사');
     const operation=p.parentId?'cover':'generate';
-    const engine=engines.find(e=>e.id===(operation==='cover'?'cover':'music'));if(!engine?.available)throw new Error(engine?.message||'엔진 설치가 필요합니다.');
+    const problem=engineProblem(engines,(operation==='cover'?'cover':'music'));if(problem)throw new Error(problem);const engine=selectedEngineState(engines,(operation==='cover'?'cover':'music'));
+    // 곡 길이 stays within the engine's choices (YuE2 5 minutes, ACE Music 8) for vocal songs too; a cover follows
+    // its source and has none.
+    if(operation==='generate'&&(p.instrumental||p.instrumentalDuration!==undefined))p={...p,instrumentalDuration:validateInstrumentalDuration(Number(p.instrumentalDuration),engine.engineId)};
     let parent;if(p.parentId){parent=track(p.parentId);if(parent.projectId!==p.projectId)throw new Error('같은 Project의 원곡을 선택하세요.');}
     const seeds=new Set();while(seeds.size<count)seeds.add(randomInt(0,2147483647));
-    return queue.add([...seeds].map((seed,i)=>({projectId:p.projectId,parentId:parent?.id,presetId:p.presetId,instrumental:!!p.instrumental,...(p.instrumental?{instrumentalDuration:p.instrumentalDuration}:{}),operation,title:count>1?`${title} ${i+1}`:title,style,lyrics,seed,audioPath:parent?.audioPath,settings:{...store.data.settings}})));
+    // ACE Music reads the style and lyrics together, up to 4,096 characters.
+    if(['ace-music','ace-cover'].includes(engine.engineId)&&style.trim().length+lyrics.trim().length>4096)throw new Error(`ACE Music은 스타일과 가사를 합쳐 4,096자까지 받습니다. (지금 ${(style.trim().length+lyrics.trim().length).toLocaleString('ko-KR')}자) 가사나 스타일을 줄이세요.`);
+    // ACE Music takes the chosen length (곡 길이) as its upper limit; YuE2 only uses it for the lyrics plan.
+    const target=operation==='generate'&&engine.engineId==='ace-music'?{targetDuration:validateInstrumentalDuration(Number(p.instrumentalDuration)||180,engine.engineId)}:operation==='cover'&&Number.isFinite(parent?.duration)?{sourceDuration:parent.duration}:{};
+    return queue.add([...seeds].map((seed,i)=>({projectId:p.projectId,parentId:parent?.id,presetId:p.presetId,instrumental:!!p.instrumental,...(p.instrumental&&operation==='generate'?{instrumentalDuration:p.instrumentalDuration}:{}),...target,operation,title:count>1?`${title} ${i+1}`:title,style,lyrics,seed,audioPath:parent?.audioPath,settings:{...store.data.settings}})));
   },
   // Imported from a playlist page: the songs join the chosen project and that playlist. Several files are taken
   // in file name order; a file that cannot be read is skipped with its reason and the others are still imported.
@@ -875,8 +1352,8 @@ const actions={
   planInstrumentals:async p=>{
     project(p.projectId);const prompt=requiredString(p.prompt,'기획 요청');
     const count=Number(p.count);if(!Number.isInteger(count)||count<1)throw new Error('생성 개수는 1곡 이상으로 입력하세요.');
-    const instrumentalDuration=validateInstrumentalDuration(p.instrumentalDuration),style=typeof p.style==='string'?p.style.slice(0,1000):'';
-    const engine=engines.find(e=>e.id==='music');if(!engine?.available)throw new Error(engine?.message||'엔진 설치가 필요합니다.');
+    const problem=engineProblem(engines,'music');if(problem)throw new Error(problem);const engine=selectedEngineState(engines,'music');
+    const instrumentalDuration=validateInstrumentalDuration(p.instrumentalDuration,engine.engineId),style=typeof p.style==='string'?p.style.slice(0,1000):'';
     await ensureSpace(project(p.projectId).directory,count*songBytes(instrumentalDuration));
     const agents=await settledAgents();if(!agents.active)throw new Error(agents.reason);
     if(agents.needsChoice)throw new Error('먼저 사용할 AI 에이전트를 선택하세요.');
@@ -898,7 +1375,68 @@ const actions={
     await store.mutate(d=>{d.settings.agentProvider=p.provider;d.settings.agentChoiceConfirmed=true;});notify();return agentState();
   },
   refreshClaude,
+  claudeLogin:async()=>{if(claudeStatus.state!=='installed')throw new Error('Claude Code를 찾을 수 없습니다. 설치 상태를 다시 확인하세요.');return openClaudeLogin();},
   stems:async p=>{const mode=p.stemMode||'two';if(!['two','multi'].includes(mode))throw new Error('알 수 없는 Stem 분리 방식입니다.');const t=track(p.trackId);if(!engines.find(e=>e.id==='stems')?.available)throw new Error('Stem 엔진 Python 환경을 먼저 설치하세요.');return queue.add([{operation:'stems',stemMode:mode,trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),audioPath:t.audioPath,title:t.title+' · Stems',settings:{...store.data.settings}}]);},
+  // Mastering window: the song's spectrum with what AI artifact reduction and de-essing take away, and A/B previews.
+  // Which songs have no vocal for de-essing yet (the window asks before separating one).
+  masteringVocalStatus:async p=>{
+    if(!(await cleanAvailability(store.data.settings)).available)return {missing:[]};
+    const missing=[];for(const id of p.trackIds||[]){const t=track(id);if(t.kind!=='stem'&&!await masteringVocal(t))missing.push(t.id);}
+    return {missing};
+  },
+  masteringOpen:async p=>{
+    const t=track(p.trackId);if(t.kind==='stem')throw new Error('전체 곡에서 마스터링을 실행하세요.');
+    await closeCleanSession();
+    const opening={openId:String(p.openId||''),trackId:t.id};masteringOpening=opening;
+    const closed={available:false,closed:true,reason:'마스터링 창이 닫혔습니다.'};
+    const stage=value=>{if(window&&!window.isDestroyed())window.webContents.send('boks:progress',{id:`mastering:${opening.openId}`,kind:'mastering-open',trackId:t.id,...value});};
+    const availability=await cleanAvailability(store.data.settings);if(!availability.available)return {available:false,reason:availability.reason};
+    const ffmpegPath=await resolveFfmpeg();if(!ffmpegPath)return {available:false,reason:'마스터링에 필요한 FFmpeg를 찾을 수 없습니다. 환경설정에서 음악 실행 환경을 설치하세요.'};
+    // De-essing (when the user chose it) needs this song's vocal: separated by a queued engine job if missing.
+    let vocal=null,separated=false;
+    if(p.deess!==false){
+      vocal=await masteringVocal(t);
+      if(!vocal){
+        let job=store.data.jobs.find(item=>item.type==='masteringVocal'&&item.request?.trackId===t.id&&['queued','running'].includes(item.status));
+        if(!job)[job]=await queue.add([{operation:'masteringVocal',trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),title:`${t.title} · 디에싱용 보컬 분리`,settings:{...store.data.settings}}]);
+        opening.jobId=job.id;separated=true;
+        for(;;){
+          if(masteringOpening!==opening)return closed;
+          const current=store.data.jobs.find(item=>item.id===job.id);
+          if(!current||current.status==='cancelled')throw new Error('보컬 분리가 취소되어 디에싱을 할 수 없습니다. 창을 닫고 다시 여세요.');
+          if(current.status==='failed')throw new Error(`보컬 분리에 실패해 디에싱을 할 수 없습니다: ${current.error||'알 수 없는 오류'}`);
+          if(current.status==='completed')break;
+          // The separator reports stages, not percentages: the window shows a moving bar, the stage and the time taken.
+          stage(current.status==='queued'?{stage:'1/2 · 앞의 작업이 끝나면 보컬을 분리합니다',progress:null,detail:'작업 대기열에서 기다리는 중'}:{stage:'1/2 · 보컬을 분리하고 있습니다',progress:Number.isFinite(current.progress)?current.progress/100:null,detail:String(current.stage||'').replace(/^디에싱용 보컬 분리 중( · )?/,'')||undefined});
+          await new Promise(resolve=>setTimeout(resolve,400));
+        }
+        vocal=await masteringVocal(t);if(!vocal)throw new Error('분리한 보컬을 찾을 수 없습니다. 창을 닫고 다시 여세요.');
+      }
+    }
+    if(masteringOpening!==opening)return closed;
+    const session=new CleanSession({settings:store.data.settings,engineDirectory:path.dirname(runner),ffmpegPath,tempRoot:appPaths.temp,log:message=>void log(message,'mastering'),onStage:value=>stage(separated?{...value,stage:`2/2 · ${value.stage}`}:value)});
+    session.openId=opening.openId;cleanSession=session;
+    try{const meta=await session.open(t.audioPath,vocal);if(cleanSession!==session)throw new Error('마스터링 창이 닫혔습니다.');return {available:true,sessionId:session.id,trackId:t.id,...meta};}
+    catch(error){if(cleanSession===session){await closeCleanSession();throw error;}await session.close();return closed;}
+  },
+  masteringAnalyze:async p=>{
+    const session=cleanSession;if(!session||session.id!==p.sessionId)throw new Error('마스터링 창을 다시 열어 주세요.');
+    return session.analyze(validateCleanOptions(p.options||{}));
+  },
+  masteringPreview:async p=>{
+    const session=cleanSession;if(!session||session.id!==p.sessionId)throw new Error('마스터링 창을 다시 열어 주세요.');
+    const start=Number(p.start);if(!Number.isFinite(start)||start<0)throw new Error('미리듣기 위치가 올바르지 않습니다.');
+    const length=Math.min(30,Math.max(5,Number(p.length)||15));return session.preview(validateCleanOptions(p.options||{}),start,length);
+  },
+  // Closing the window stops its worker; a separation it was waiting for is cancelled unless the window reopened
+  // for the same song within a moment (React's development double mount) and waits for it again.
+  masteringClose:async p=>{
+    const openId=String(p?.openId||'');
+    if(openId&&masteringOpening?.openId!==openId&&cleanSession?.openId!==openId)return {};
+    const jobId=masteringOpening?.jobId;masteringOpening=null;await closeCleanSession();
+    if(jobId)setTimeout(()=>{if(masteringOpening?.jobId!==jobId)void queue.cancel(jobId).catch(error=>log(error));},1500);
+    return {};
+  },
   mastering:async p=>{
     const t=track(p.trackId);if(t.kind==='stem')throw new Error('전체 곡에서 마스터링을 실행하세요.');
     const options=validateMasteringOptions(p.options);
@@ -928,7 +1466,11 @@ const actions={
     await releaseFile(store,t,previous).catch(error=>log(error));
     notify();return {width,height};
   },
-  albumArt:async p=>{const t=track(p.trackId);const agents=await settledAgents();if(!agents.imageAgent)throw new Error(agents.imageReason);return queue.add([{operation:'albumArt',trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),title:t.title+' · Album Art',settings:{...store.data.settings}}]);},
+  // p.prompt: the description the user typed (이미지 설명 → 직접 입력, or no AI agent on this PC).
+  albumArt:async p=>{const t=track(p.trackId);const agents=await settledAgents();
+    const artPrompt=p.prompt!==undefined||agents.imageManual&&!agents.imageAgent?cleanManualArtPrompt(p.prompt):'';
+    if(!agents.imageAgent&&!(artPrompt&&agents.imageManual))throw new Error(agents.imageReason||'앨범아트 설명을 입력하세요.');
+    return queue.add([{operation:'albumArt',trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),...(artPrompt?{artPrompt}:{}),title:t.title+' · Album Art',settings:{...store.data.settings}}]);},
   exportAlbumArt:async p=>{const t=track(p.id);if(!t.artPath)throw new Error('다운로드할 앨범아트가 없습니다.');
     const result=await dialog.showOpenDialog(window,{title:'앨범아트 저장 폴더 선택',properties:['openDirectory','createDirectory']});
     if(result.canceled||!result.filePaths?.[0])return {cancelled:true};
@@ -964,7 +1506,14 @@ const actions={
     if(store.data.jobs.some(job=>job.type==='imageInstall'&&['queued','running'].includes(job.status)))throw new Error('이미지 모델을 설치하고 있습니다. 끝난 뒤 다시 시도하세요.');
     const [job]=await queue.add([{operation:'imageInstall',variantId:row.id,title:`앨범아트 모델 설치 · ${row.familyName} ${row.quant}`,settings:{...store.data.settings}}]);return {jobId:job.id};
   },
-  installModel:async p=>{system=await inspectSystem(store.data.settings.modelPath);const option=installationOptions(system,policySettings()).find(x=>x.id===p.id);if(!option)throw new Error('알 수 없는 설치 옵션입니다.');if(!option.supported)throw new Error(option.reason);if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 모델을 변경하세요.');const receipt=installs[p.id];if(receipt?.status==='installed'&&receipt.result){const ready=await recommendedBundleInstalled({option,receipt,settings:store.data.settings,runner});if(ready&&(await inspectLyricRuntime({packageRoot:store.data.settings.modelPath})).ready){await store.mutate(d=>{Object.assign(d.settings,receipt.result);d.settings.installedModelId=p.id;d.settings.modelPath=enginePackages;});await refreshEngines();return {activated:true};}}if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&j.type==='install'))throw new Error('모델 설치가 이미 대기 중이거나 진행 중입니다.');return queue.add([{operation:'install',optionId:p.id,title:option.name+' 설치',settings:{...store.data.settings}}]);}
+  installAce:async()=>{
+    [system,installedParts]=await Promise.all([inspectSystem(store.data.settings.modelPath),inspectParts(store.data.settings)]);const option=aceInstallOption(system,{installed:false,parts:installedParts,modelPath:store.data.settings.modelPath});if(!option.supported)throw new Error(option.reason);
+    if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 ACE Music을 설치하세요.');
+    if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&['install','aceInstall','imageInstall'].includes(j.type)))throw new Error('다른 설치가 대기 중이거나 진행 중입니다.');
+    const [job]=await queue.add([{operation:'aceInstall',title:`ACE Music V1 Flash ${aceCatalog.version} 설치`,settings:{...store.data.settings}}]);return {jobId:job.id};
+  },
+  openAceMusic:async()=>{await shell.openExternal(aceCatalog.link);},
+  installModel:async p=>{[system,installedParts]=await Promise.all([inspectSystem(store.data.settings.modelPath),inspectParts(store.data.settings)]);const option=installationOptions(system,policySettings()).find(x=>x.id===p.id);if(!option)throw new Error('알 수 없는 설치 옵션입니다.');if(!option.supported)throw new Error(option.reason);if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 모델을 변경하세요.');const receipt=installs[p.id];if(receipt?.status==='installed'&&receipt.result){const ready=await recommendedBundleInstalled({option,receipt,settings:store.data.settings,runner});if(ready&&(await inspectLyricRuntime({packageRoot:store.data.settings.modelPath})).ready){await store.mutate(d=>{const previous=d.settings.engineSelection;Object.assign(d.settings,receipt.result);d.settings.installedModelId=p.id;d.settings.modelPath=enginePackages;keepOptionalMusic(d.settings,previous);});await refreshEngines();return {activated:true};}}if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&j.type==='install'))throw new Error('모델 설치가 이미 대기 중이거나 진행 중입니다.');return queue.add([{operation:'install',optionId:p.id,title:option.name+' 설치',settings:{...store.data.settings}}]);}
 };
 function trusted(event){return !!window&&!window.isDestroyed()&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame;}
 
@@ -972,6 +1521,8 @@ async function finishQuit(){
   if(shutdownStarted)return;shutdownStarted=true;
   cancelCodexProcesses();cancelClaudeProcesses();
   try{await queue?.shutdown();}catch(error){await log(error);}
+  try{await releaseAce({force:true});}catch(error){await log(error);}
+  try{await closeCleanSession();}catch(error){await log(error);}
   quitting=true;app.quit();
 }
 function finishClose(){
@@ -1032,7 +1583,18 @@ try{
   await store.mutate(d=>{d.settings.modelPath=enginePackages;for(const project of d.projects)project.draft={};for(const job of d.jobs)if(job.type==='youtubeExtract'&&job.result?.sessionId&&!job.result.importedTrackId)job.result.expired=true;});
   const discovered=Object.values(await readInstalls(store.data.settings.modelPath)).filter(x=>x.status==='installed'&&x.result).sort((a,b)=>String(b.installedAt).localeCompare(String(a.installedAt)))[0];
   if(discovered&&(!store.data.settings.installedModelId||!store.data.settings.nativeExecutable||!inside(store.data.settings.modelPath,store.data.settings.nativeExecutable)))await store.mutate(d=>{Object.assign(d.settings,discovered.result);d.settings.installedModelId=discovered.id;d.settings.modelPath=enginePackages;});
+  // An engine folder brought over without its library (only engine-packages copied to a new app folder): the shared
+  // Stem runtime is found from its receipt, and ACE Music is used when it is the only music engine there.
+  if(process.platform==='win32'){
+    const read=file=>readFile(file,'utf8').then(text=>JSON.parse(text.replace(/^\uFEFF/,''))).catch(()=>null),s=store.data.settings;
+    const stem=await read(path.join(s.modelPath,'runtimes','stems-cuda','install-state.json')),found=stem?.status==='installed'&&stem.result?.settings;
+    if(found?.stemPython&&!s.stemPython&&inside(s.modelPath,found.stemPython))await store.mutate(d=>{for(const [key,value] of Object.entries(found))if(!d.settings[key])d.settings[key]=value;});
+    if(!discovered&&!s.installedModelId&&(await readAceReceipt(s.modelPath))?.status==='installed'&&(s.engineSelection?.music!=='ace-music'||s.engineSelection?.cover!=='ace-cover'))await store.mutate(d=>{d.settings.engineSelection={...d.settings.engineSelection,music:'ace-music',cover:'ace-cover'};});
+  }
   await mkdir(store.data.settings.projectPath,{recursive:true});await mkdir(store.data.settings.modelPath,{recursive:true});
+  // ACE Music generation records (구간 다시 만들기) belong to the songs: kept in the data folder while a song refers to one.
+  setAceSessionRoot(appPaths.aceSessions);setAceSessionKeeper(()=>new Set(store.data.tracks.map(row=>row.metadata?.ace?.session).filter(Boolean)));
+  await sweepAceSongs(store.data.settings.modelPath).catch(error=>log(error));
   system=await inspectSystem(store.data.settings.modelPath);
   youtubeImporter=createYoutubeImporter({packageRoot:store.data.settings.modelPath,sessionRoot:path.join(app.getPath('userData'),'youtube-imports'),ffmpegPath:()=>store.data.settings.ffmpegPath,nodePath:process.execPath});
   await youtubeImporter.cleanupExpired();
@@ -1045,11 +1607,12 @@ try{
   // a lyric request no longer waits behind a music generation (measured 110 s wait in the e2e).
   // Local album art uses the GPU: it waits in the engine lane with music, stems and installs.
   queue=new JobQueue({store,run:runJob,notify,progress:sendProgress,finished:job=>job.type==='video'?undefined:removeJobFolder(job),log,lane:job=>AGENT_JOB_TYPES.has(job.type)&&!(job.type==='albumArt'&&job.request?.settings?.imageEngine==='local')?'agent':'engine'});
-  protocol.handle('boks-media',async request=>{try{const u=new URL(request.url);if(u.hostname==='video'){const row=findById(store.data.videos,u.pathname.slice(1),'영상');return await mediaResponse(row.videoPath,request);}if(u.hostname==='video-background'){const file=videoBackgrounds.get(u.pathname.slice(1));if(!file)return new Response('Not found',{status:404});return await mediaResponse(file,request);}if(u.hostname!=='track')return new Response('Not found',{status:404});const [trackId,type]=u.pathname.slice(1).split('/');const t=findById(store.data.tracks,trackId,'곡');const file=type==='art'?t.artPath:t.audioPath;if(!file)return new Response('Not found',{status:404});return await mediaResponse(file,request);}catch{return new Response('Not found',{status:404});}});
+  protocol.handle('boks-media',async request=>{try{const u=new URL(request.url);if(u.hostname==='video'){const row=findById(store.data.videos,u.pathname.slice(1),'영상');return await mediaResponse(row.videoPath,request);}if(u.hostname==='mastering'){const [sessionId,name]=u.pathname.slice(1).split('/');const file=cleanSession?.id===sessionId?cleanSession.file(name||''):null;if(!file)return new Response('Not found',{status:404});return await mediaResponse(file,request);}if(u.hostname==='video-background'){const file=videoBackgrounds.get(u.pathname.slice(1));if(!file)return new Response('Not found',{status:404});return await mediaResponse(file,request);}if(u.hostname!=='track')return new Response('Not found',{status:404});const [trackId,type]=u.pathname.slice(1).split('/');const t=findById(store.data.tracks,trackId,'곡');const file=type==='art'?t.artPath:t.audioPath;if(!file)return new Response('Not found',{status:404});return await mediaResponse(file,request);}catch{return new Response('Not found',{status:404});}});
   ipcMain.handle('boks:invoke',async(event,method,payload)=>{try{if(!trusted(event)||!Object.hasOwn(actions,method))throw new Error('허용되지 않은 요청입니다.');if(trashBusy&&method!=='bootstrap')throw new Error('휴지통 처리 중입니다. 잠시 후 다시 시도하세요.');return {ok:true,data:await actions[method](payload||{})};}catch(e){await log(e);return {ok:false,error:e.code==='ENOSPC'?'저장 공간이 부족합니다.':e.code==='ENOENT'?'파일을 찾을 수 없습니다. 저장 위치와 설치 상태를 확인하세요.':e.message||'작업에 실패했습니다. 상세 로그를 확인하세요.'};}});
   ipcMain.on('boks:window',(event,action)=>{if(!trusted(event))return;if(action==='minimize')window.minimize();if(action==='maximize')window.isMaximized()?window.unmaximize():window.maximize();if(action==='close')window.close();});
   ipcMain.on('boks:close-ready',(event,ok)=>{if(!trusted(event)||!closePending)return;clearTimeout(closeTimer);closePending=false;if(ok===true)finishClose();else{quitRequested=false;void dialog.showMessageBox(window,{type:'error',message:'초안 저장에 실패하여 앱을 닫지 않았습니다. 저장 공간과 폴더 권한을 확인하세요.'});}});
   await createWindow();desktopReady=true;
+  void findReplayScores().catch(error=>log(error));
   void refreshEngines();void refreshCodex();void refreshCodexBilling();void refreshClaude();
   const claudeUsageTimer=setInterval(()=>{if(!quitting&&claudeStatus.usable===true&&!claudeRefresh)void refreshClaudeUsage();},300000);claudeUsageTimer.unref();
   app.once('will-quit',()=>clearInterval(claudeUsageTimer));

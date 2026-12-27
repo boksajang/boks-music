@@ -150,7 +150,7 @@ export default function vumeter(input){
   // Rail: nameplate with the headline, bank indicator.
   const bank=Math.floor(i/P),first=bank*P;
   if(base.headline){const pw=Math.min(bw*.42,u*.62),ph=rail*.62,px=bx+gap,py=by+(rail-ph)/2;ctx.fillStyle='#16181c';ctx.beginPath();ctx.roundRect(px,py,pw,ph,ph*.2);ctx.fill();
-   text(ctx,base.headline,px+ph*.4,py+ph*.54,{size:ph*.52,weight:800,color:'#e8ecf1',spacing:.16,baseline:'middle',maxWidth:pw-ph*.8});}
+   text(ctx,base.headline,px+ph*.4,py+ph*.54,{shrink:.6,size:ph*.52,weight:800,color:'#e8ecf1',spacing:.16,baseline:'middle',maxWidth:pw-ph*.8});}
   text(ctx,`BANK ${bank+1}/${banks}  ·  CH ${String(first+1).padStart(2,'0')}–${String(Math.min(N,first+P)).padStart(2,'0')}`,bx+bw-gap,by+rail*.54,{size:rail*.3,weight:800,color:'#23262b',spacing:.14,align:'right',baseline:'middle'});
   // VU meters: needles with weight — an average of the recent envelope plus a little overshoot.
   const past=[0,.06,.12,.18,.24,.3].map(dt=>dt?base.at(Math.max(0,time-dt)).energy:s.energy),env=(k,e)=>e.level*.75+(k?e.high:e.low)*.25;

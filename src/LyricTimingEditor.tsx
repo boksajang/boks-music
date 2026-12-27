@@ -29,7 +29,7 @@ const CROWDED=.35;
  *   were heard can be confirmed together once all of them have been heard.
  * Only start markers are saved, and only by dragging the handle (never from the playhead).
  */
-export function LyricTimingReview({track,close,save,keep,analyze,editLyrics,uploadTiming,editLine}:{track:Row;close:()=>void;save:(cues:Row[],expectedLyrics:string)=>Promise<void>;keep?:(cues:Row[],expectedLyrics:string)=>Promise<void>;analyze:()=>Promise<void>;editLyrics?:()=>void;uploadTiming?:()=>void;editLine?:(index:number,text:string|null,expectedLyrics:string)=>Promise<{lyrics:string;lyricTiming:Row|null}>}){
+export function LyricTimingReview({track,close,save,keep,analyze,editLyrics,uploadTiming,editLine}:{track:Row;close:()=>void;save:(cues:Row[],expectedLyrics:string)=>Promise<void>;keep?:(cues:Row[],expectedLyrics:string)=>Promise<void>;analyze:()=>Promise<boolean|void>;editLyrics?:()=>void;uploadTiming?:()=>void;editLine?:(index:number,text:string|null,expectedLyrics:string)=>Promise<{lyrics:string;lyricTiming:Row|null}>}){
  const [sourceLyrics,setSourceLyrics]=useState(track.lyrics||'');
  // A line corrected or removed right in the list (editLine): the other lines keep their timing.
  const [lineEdit,setLineEdit]=useState<{index:number;text:string;remove?:boolean}|null>(null),[lineBusy,setLineBusy]=useState(false);
@@ -98,7 +98,7 @@ export function LyricTimingReview({track,close,save,keep,analyze,editLyrics,uplo
  // Playback is for listening only; saving the playhead mixed two meanings and saved line ends.
  const confirmAndNext=()=>{if(!currentValid)return;finishAfterNext.current=true;keepProgress.current=true;remember();setCues(rows=>rows.map((cue,index)=>index===selected?{...cue,status:'manual'}:cue));advance();};
  const undoLast=()=>{if(!undo)return;keepProgress.current=true;player.current?.pause();setPlaying(false);setCues(undo.cues);setSelected(undo.selected);seek(undo.position);setUndo(null);};
- const perform=async(action:()=>Promise<void>)=>{setPending(true);setError('');try{await action();close();}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setPending(false);}};
+ const perform=async(action:()=>Promise<boolean|void>)=>{setPending(true);setError('');try{if(await action()!==false)close();}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setPending(false);}};
  useEffect(()=>{const finish=finishAfterNext.current,store=keepProgress.current;finishAfterNext.current=false;keepProgress.current=false;if(pending)return;
   if(finish&&issueCount===0&&valid){void perform(()=>save(cues.map(({lineId,start,status})=>({lineId,start,status})),sourceLyrics));return;}
   // A start moved but not confirmed is stored as still to check (only confirmed starts count as manual).

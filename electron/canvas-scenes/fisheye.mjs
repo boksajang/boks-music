@@ -109,7 +109,7 @@ export default function fisheye(input){
   ctx.drawImage(shade,0,0);
   const f=Math.floor(s.t*12),plate=grain[f%3],off=(f*83)%256;ctx.globalAlpha=.4;for(let y=-off;y<H;y+=256)for(let x=-((off*3)%256);x<W;x+=256)ctx.drawImage(plate,x,y);ctx.globalAlpha=1;
   // Headline: small spaced capitals between two hairlines.
-  if(base.headline){setFont(measure,500,u*.019,.32);const tw=Math.min(measure.measureText(base.headline).width,W*.6);text(ctx,base.headline,W/2,L.head,{size:u*.019,weight:500,color:rgba(paper,.88),align:'center',baseline:'middle',spacing:.32,maxWidth:W*.6});
+  if(base.headline){setFont(measure,500,u*.019,.32);const tw=Math.min(measure.measureText(base.headline).width,W*.6);text(ctx,base.headline,W/2,L.head,{shrink:.6,size:u*.019,weight:500,color:rgba(paper,.88),align:'center',baseline:'middle',spacing:.32,maxWidth:W*.6});
    ctx.fillStyle=rgba(gold,.6);const lw2=u*.05,gap=u*.03;ctx.fillRect(W/2-tw/2-gap-lw2,L.head,lw2,Math.max(1,u*.0012));ctx.fillRect(W/2+tw/2+gap,L.head,lw2,Math.max(1,u*.0012));}
 
   if(vocal){

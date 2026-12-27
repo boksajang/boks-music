@@ -1,6 +1,9 @@
 import {modelChoices} from './model-catalog.mjs';
 import {macModelChoices} from './macos-model-catalog.mjs';
-const lyricItems=[{label:'가사 시간 정렬',value:'Qwen3 ForcedAligner 0.6B'},{label:'교차 확인 인식',value:'Qwen3-ASR 1.7B'},{label:'영상 제작',value:'GPU 캔버스 · WebCodecs H.264'}];
+import {yue2Space} from './install-space.mjs';
+// Only what this PC does not have yet (settings.installedParts, see install-space.mjs).
+const withSpace=(model,settings)=>{const disk=yue2Space(model,settings.installedParts);return {...model,disk,requiredDiskGB:disk.requiredGB};};
+export const lyricItems=[{label:'가사 시간 정렬',value:'Qwen3 ForcedAligner 0.6B'},{label:'교차 확인 인식',value:'Qwen3-ASR 1.7B'},{label:'영상 제작',value:'GPU 캔버스 · WebCodecs H.264'}];
 
 // All choices remain visible/selectable. Only installation is gated with a reason.
 // These conservative bundle thresholds are app policy, not measured guarantees.
@@ -10,7 +13,8 @@ export function installationOptions(system,settings={},platform=process.platform
   const ram=Number.parseFloat(system.ram)||0,disk=Number.parseFloat(system.freeSpace);
   const eligible=modelChoices.filter(m=>Number.isFinite(m.minVramGB)&&vram>=Math.max(m.minVramGB*1.25,6));
   const recommended=(eligible.find(m=>m.precision===(vram>=23.5?'BF16':'Q8_0'))||eligible[0]||modelChoices.at(-1)).id;
-  return modelChoices.map(model=>{
+  return modelChoices.map(choice=>{
+    const model=withSpace(choice,settings);
     const installed=settings.installedModelIds?.includes(model.id);
     let reason='';
     if(platform!=='win32')reason='Boks Music은 Windows와 macOS를 지원 대상으로 합니다. 현재 OS용 설치 구성은 없습니다.';
@@ -48,7 +52,8 @@ function macInstallationOptions(system,settings){
   const apple=system.arch==='arm64',version=Number.parseInt(system.macOSVersion,10);
   const eligible=apple&&!system.translated&&version>=14;
   const candidate=macModelChoices.find(m=>eligible&&memory>=minimum[m.precision]);
-  return macModelChoices.map(model=>{
+  return macModelChoices.map(choice=>{
+    const model=withSpace(choice,settings);
     const enough=memory>=minimum[model.precision];
     let reason='';
     if(system.translated)reason='Rosetta x64 실행이 감지되었습니다. arm64 앱·런타임으로 실행해야 합니다.';

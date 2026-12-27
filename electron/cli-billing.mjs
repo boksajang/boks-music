@@ -19,7 +19,7 @@ const claudeLogin = '터미널에서 claude를 실행한 뒤 /login으로 Claude
 /** `claude auth status` JSON → whether prompts would be covered by the subscription. */
 export function claudeBilling(auth) {
   if (!auth || typeof auth !== 'object') return unknown('Claude');
-  if (auth.loggedIn !== true) return { usable: false, billing: 'none', message: `Claude 로그인이 필요합니다. ${claudeLogin}` };
+  if (auth.loggedIn !== true) return { usable: false, billing: 'none', message: 'Claude 로그인이 필요합니다. 제목 표시줄의 CLAUDE 로그인 필요 배지를 눌러 Claude 구독 계정으로 로그인하세요.' };
   if (auth.apiProvider && auth.apiProvider !== 'firstParty') return { usable: false, billing: 'metered', message: `Claude Code가 외부 클라우드 공급자(${auth.apiProvider})로 설정되어 있어 사용하지 않습니다. ${claudeLogin}` };
   if (auth.authMethod !== 'claude.ai' || (auth.apiKeySource && auth.apiKeySource !== 'none')) return { usable: false, billing: 'metered', message: `Claude Code가 API 키${auth.apiKeySource && auth.apiKeySource !== 'none' ? `(${auth.apiKeySource})` : ''}로 인증되어 있어 API 요금이 청구될 수 있으므로 사용하지 않습니다. ${claudeLogin}` };
   return { usable: true, billing: 'subscription' };

@@ -37,12 +37,13 @@ import silentfilm from './canvas-scenes/silentfilm.mjs';
 import streetlamp from './canvas-scenes/streetlamp.mjs';
 import typewriter from './canvas-scenes/typewriter.mjs';
 import inkbleed from './canvas-scenes/inkbleed.mjs';
+import rainhighway from './canvas-scenes/rainhighway.mjs';
 
 /**
  * GPU canvas scenes. A scene draws one frame for a given time on a 2D canvas, so the same code drives
  * the editor preview and the WebCodecs renderer (no screenshots).
  */
-const SCENES={albumblur,photo,vinyl,paper,cinematic,spectrum,tracklist,cassette,crt,radio,vumeter,polaroid,rainwindow,water,phone,neon,kinetic,karaoke,swiss,coverflow,subway,forge,bloodmoon,rockstage,vhs,graffiti,fisheye,nightdrive,boombox,loveletter,heartmonitor,rose,sakura,silentfilm,streetlamp,typewriter,inkbleed};
+const SCENES={albumblur,photo,vinyl,paper,cinematic,spectrum,tracklist,cassette,crt,radio,vumeter,polaroid,rainwindow,water,phone,neon,kinetic,karaoke,swiss,coverflow,subway,forge,bloodmoon,rockstage,vhs,graffiti,fisheye,nightdrive,boombox,loveletter,heartmonitor,rose,sakura,silentfilm,streetlamp,typewriter,inkbleed,rainhighway};
 export const CANVAS_SCENES=Object.freeze(Object.keys(SCENES));
 /** Scene modules, for the render cache identity. */
 export const CANVAS_SCENE_FILES=Object.freeze(['./canvas-kit.mjs','./audio-frame.mjs',...CANVAS_SCENES.map(id=>`./canvas-scenes/${id}.mjs`)]);

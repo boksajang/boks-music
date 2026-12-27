@@ -99,7 +99,7 @@ export default function rockstage(input){
  function screen(g,k,local,colors,frame){
   const dur=Number(tracks[k].duration)||0,[ca,cb]=colors,bg=g.createLinearGradient(0,0,sw,sh);bg.addColorStop(0,rgba(mix(ca,[0,0,0],.84)));bg.addColorStop(1,rgba(mix(cb,[0,0,0],.86)));g.fillStyle=bg;g.fillRect(0,0,sw,sh);
   const banner=sh*(portrait?.07:.11);g.fillStyle=rgba(mix(ca,[0,0,0],.4));g.fillRect(0,0,sw,banner);
-  text(g,base.headline||'LIVE',pad,banner/2,{size:banner*.5,weight:900,color:'#fff',baseline:'middle',spacing:.14,maxWidth:sw*.6});
+  text(g,base.headline||'LIVE',pad,banner/2,{shrink:.6,size:banner*.5,weight:900,color:'#fff',baseline:'middle',spacing:.14,maxWidth:sw*.6});
   text(g,`SET  ${String(k+1).padStart(2,'0')} / ${String(N).padStart(2,'0')}`,sw-pad,banner/2,{size:banner*.42,weight:800,color:'rgba(255,255,255,.85)',align:'right',baseline:'middle',spacing:.14});
   // Now playing.
   const np=portrait?[pad,banner+pad*.8,sw-pad*2,sh*.32]:[pad,banner+pad,sw*.44-pad,sh-banner-pad*2];const [nx,ny,nw,nh]=np;

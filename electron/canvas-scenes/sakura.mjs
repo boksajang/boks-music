@@ -133,7 +133,7 @@ export default function sakura(input){
    for(const [hx,hy] of b.hooks){const swing=Math.sin(s.t*1.3+hx)*.06+gust*.14,len=u*.07,lw=u*.05,lh=lw*1.33;ctx.save();ctx.translate(hx,hy);ctx.rotate(-swing);ctx.strokeStyle='rgba(30,20,30,.9)';ctx.lineWidth=Math.max(1,u*.0016);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,len);ctx.stroke();
     ctx.globalCompositeOperation='lighter';const gs=lw*(3+2.2*energy.low);ctx.globalAlpha=.45+.45*energy.low;ctx.drawImage(glowDot,-gs/2,len+lh/2-gs/2,gs,gs);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.drawImage(lantern,-lw/2,len,lw,lh);ctx.restore();}
    ctx.restore();}
-  if(base.headline){const size=u*(portrait?.03:.026);text(ctx,base.headline,W/2+size*.06,L.head+size*.08,{size,weight:700,color:'rgba(20,10,40,.5)',align:'center',baseline:'middle',spacing:.3,maxWidth:W*.6});text(ctx,base.headline,W/2,L.head,{size,weight:700,color:rgba(INK,.92),align:'center',baseline:'middle',spacing:.3,maxWidth:W*.6});}
+  if(base.headline){const size=u*(portrait?.03:.026);text(ctx,base.headline,W/2+size*.06,L.head+size*.08,{shrink:.6,size,weight:700,color:'rgba(20,10,40,.5)',align:'center',baseline:'middle',spacing:.3,maxWidth:W*.6});text(ctx,base.headline,W/2,L.head,{shrink:.6,size,weight:700,color:rgba(INK,.92),align:'center',baseline:'middle',spacing:.3,maxWidth:W*.6});}
   drawPetals(ctx,s.t,['mid']);
   drawStorm(ctx,s.t);const art=base.art(i);
 

@@ -111,14 +111,19 @@ export async function generateLocalImage({root,system,variantId,prompt,output,si
   // sd-cli reads paths in the Windows ANSI code page: a Korean user or project folder crashes it
   // (0xC0000409, measured). It runs inside the models folder with ASCII relative paths, and the
   // result is moved to `output` here.
-  const models=imagePaths(root).models,scratch=path.join(models,'.render'),name=`${randomUUID()}.png`;
+  // The description goes in a UTF-8 file for the same reason: a typed Korean description must not depend on
+  // the system code page (the file name stays ASCII and relative).
+  const models=imagePaths(root).models,scratch=path.join(models,'.render'),token=randomUUID(),name=`${token}.png`,promptName=`${token}.txt`;
   const relative=file=>`${file.folder}/${file.filename}`,[diffusion,vae,llm]=variant.files.map(relative);
-  const args=['--diffusion-model',diffusion,'--vae',vae,'--llm',llm,'-p',prompt.trim(),'--cfg-scale',String(variant.cfgScale),'--steps',String(variant.steps),'-W',String(size),'-H',String(size),'--offload-to-cpu','--diffusion-fa','-s',String(Number.isInteger(seed)?seed:Math.floor(Math.random()*2147483647)),'-o',`.render/${name}`];
+  const args=['--diffusion-model',diffusion,'--vae',vae,'--llm',llm,'--prompt-file',`.render/${promptName}`,'--cfg-scale',String(variant.cfgScale),'--steps',String(variant.steps),'-W',String(size),'-H',String(size),'--offload-to-cpu','--diffusion-fa','-s',String(Number.isInteger(seed)?seed:Math.floor(Math.random()*2147483647)),'-o',`.render/${name}`];
   await mkdir(path.dirname(output),{recursive:true});await mkdir(scratch,{recursive:true});
+  const promptFile=path.join(scratch,promptName);await writeFile(promptFile,prompt.trim(),'utf8');
   const family=variant.family,executable=state.receipt.engine.executable,started=Date.now(),cpu=state.receipt.engine.build==='win-cpu';
   // A hung run must not block the GPU lane: no output for this long ends it (CPU steps are slow).
   const quietLimit=cpu?30*60000:5*60000;
   log(`로컬 이미지 생성: ${variant.familyName} ${variant.quant} (${family}) ${size}x${size}`);
+  const rendered=path.join(scratch,name);
+  try{
   await new Promise((resolve,reject)=>{
    if(signal?.aborted)return reject(new Error('작업이 취소되었습니다.'));
    const child=spawn(executable,args,{cwd:models,windowsHide:true,detached:process.platform!=='win32',stdio:['ignore','pipe','pipe'],env:{...process.env,PATH:`${path.dirname(executable)}${path.delimiter}${process.env.PATH||''}`}});
@@ -131,8 +136,7 @@ export async function generateLocalImage({root,system,variantId,prompt,output,si
    child.on('error',error=>{clearTimeout(quiet);signal?.removeEventListener('abort',abort);reject(error);});
    child.on('close',code=>{clearTimeout(quiet);signal?.removeEventListener('abort',abort);if(signal?.aborted)return reject(new Error('작업이 취소되었습니다.'));if(hung)return reject(new Error(`로컬 이미지 엔진이 ${quietLimit/60000}분 동안 응답하지 않아 중단했습니다. 그래픽 드라이버를 확인하거나 더 작은 모델을 사용하세요.`));if(code===0)return resolve();log(tail);reject(new Error(`로컬 이미지 생성에 실패했습니다(종료 코드 ${code}). ${tail.split(/\r?\n/).filter(line=>/error|fail|out of memory/i.test(line)).slice(-2).join(' ')}`.trim()));});
   });
-  const rendered=path.join(scratch,name);
-  try{await validatePng(rendered);try{await rename(rendered,output);}catch(error){if(error.code!=='EXDEV')throw error;await copyFile(rendered,output);}}
-  finally{await rm(rendered,{force:true}).catch(()=>{});}
+  await validatePng(rendered);try{await rename(rendered,output);}catch(error){if(error.code!=='EXDEV')throw error;await copyFile(rendered,output);}
+  }finally{await rm(rendered,{force:true}).catch(()=>{});await rm(promptFile,{force:true}).catch(()=>{});}
   return {output,seconds:Math.round((Date.now()-started)/100)/10};
 }

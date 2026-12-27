@@ -42,7 +42,7 @@ export default function paper(input){
   roundedImage(ctx,art.image,ax,ay,size,size,u*.014);ctx.globalAlpha=1;
   // Title and playlist.
   const tx=portrait?cw/2:cw*L.title[0]+cw*.18,ty=ch*L.title[1],rise=(1-show)*u*.02;
-  text(ctx,base.headline,portrait?cw*.07:cw*.04,portrait?ch*.045:ch*.075,{size:u*.024,weight:800,color:rgba(mix(art.accent,ink,.45)),spacing:.04,maxWidth:cw*.6});
+  text(ctx,base.headline,portrait?cw*.07:cw*.04,portrait?ch*.045:ch*.075,{shrink:.6,size:u*.024,weight:800,color:rgba(mix(art.accent,ink,.45)),spacing:.04,maxWidth:cw*.6});
   drawBlock(ctx,titleOf(i),tx,ty+rise,{color:rgba(ink),align:'center',alpha:show});
   const titleH=titleOf(i).height;
   text(ctx,`TRACK ${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,tx,ty+titleH+u*.035+rise,{size:u*.018,weight:500,color:'rgba(60,56,64,.62)',align:'center',maxWidth:portrait?cw*.84:cw*.38,alpha:show});

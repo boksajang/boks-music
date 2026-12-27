@@ -85,7 +85,7 @@ export default function kinetic(input){
   const {i,local}=s,art=base.art(i),t=L.thumb,x=M,y=L.top,fg=rgba(colors.fg);
   ctx.fillStyle=fg;ctx.fillRect(x-u*.004,y-u*.004,t+u*.008,t+u*.008);drawCover(ctx,art.image,x,y,t,t);
   const tx=x+t+u*.025,maxW=portrait?W-tx-M:W*.42;
-  if(base.headline)text(ctx,base.headline,tx,y+t*.32,{size:u*.027,weight:800,color:fg,spacing:.04,baseline:'middle',maxWidth:maxW});
+  if(base.headline)text(ctx,base.headline,tx,y+t*.32,{shrink:.6,size:u*.027,weight:800,color:fg,spacing:.04,baseline:'middle',maxWidth:maxW});
   text(ctx,`${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}   ${tracks[i].title||''}`,tx,y+(base.headline?t*.74:t*.5),{size:u*.019,weight:600,color:fg,baseline:'middle',maxWidth:maxW,alpha:.78});
   const [sx,sy,sw,sh]=L.spectrum;
   if(s.frame)drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:colors.fg,alpha:.75,x:sx,y:sy,width:sw,height:sh});

@@ -45,6 +45,11 @@ def ensure_multi(root, progress=lambda message: None):
             partial.unlink(missing_ok=True)
     return root
 
+def wav_subtype(subtype):
+    """The source's sample format if a WAV file can hold it, else 16-bit PCM (MP3, OGG and other compressed sources)."""
+    import soundfile
+    return subtype if subtype and soundfile.check_format('WAV', subtype) and subtype.startswith(('PCM_', 'FLOAT', 'DOUBLE')) else 'PCM_16'
+
 def multi_separator(root, **kwargs):
     model = MODEL
     config = CONFIG
@@ -56,4 +61,14 @@ def multi_separator(root, **kwargs):
             self.model_friendly_name = 'BS-RoFormer SW · 6 Stem'
             self.model_is_uvr_vip = False
             return filename, 'MDXC', self.model_friendly_name, str(Path(root)/model), str(Path(root)/config)
+        def load_model(self, *args, **kwargs):
+            super().load_model(*args, **kwargs)
+            # audio-separator writes stems with the source's own encoding, which fails for compressed songs:
+            # an MP3's MPEG_LAYER_III cannot be stored in a WAV file.
+            instance = self.model_instance
+            write = instance.write_audio_soundfile
+            def write_wav(stem_path, stem_source):
+                instance.input_subtype = wav_subtype(instance.input_subtype)
+                return write(stem_path, stem_source)
+            instance.write_audio_soundfile = write_wav
     return PinnedSeparator(model_file_dir=str(root), **kwargs)

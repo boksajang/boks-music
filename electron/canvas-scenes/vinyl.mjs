@@ -40,7 +40,7 @@ export default function vinyl(input){
   vignette(ctx,W,H,{alpha:.5});
   // Text.
   const align=L.align,hx=align==='center'?W/2:L.head[0],rise=(1-show)*u*.025;
-  text(ctx,base.headline,portrait?W/2:W*.06,L.top,{size:u*.025,weight:800,color:'rgba(255,242,228,.94)',spacing:.02,align:portrait?'center':'left',maxWidth:portrait?u*.84:W*.5});
+  text(ctx,base.headline,portrait?W/2:W*.06,L.top,{shrink:.6,size:u*.025,weight:800,color:'rgba(255,242,228,.94)',spacing:.02,align:portrait?'center':'left',maxWidth:portrait?u*.84:W*.5});
   text(ctx,`SIDE A  ·  ${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,hx,L.head[1]+rise,{size:u*.017,weight:600,color:rgba(mix(warm,[255,255,255],.2)),spacing:.18,align,alpha:show});
   drawBlock(ctx,titleOf(i),hx,L.head[1]+u*.03+rise,{color:'#fff6ec',align,alpha:show});
   const {index,ease}=base.rollState(s),dim=[214,200,186],hot=[255,248,238];

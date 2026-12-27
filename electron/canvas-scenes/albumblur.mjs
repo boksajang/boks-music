@@ -51,7 +51,7 @@ export default function albumblur(input){
   text(ctx,stamp(local),bx,by+u*.03,{size:u*.016,color:'rgba(235,240,250,.75)',spacing:.05});
   text(ctx,stamp(s.duration),bx+bw,by+u*.03,{size:u*.016,color:'rgba(235,240,250,.75)',spacing:.05,align:'right'});
   // Brand and playlist title.
-  text(ctx,base.headline,portrait?W/2:W*.075,L.top,{size:u*.026,weight:800,color:'rgba(244,247,253,.94)',spacing:.02,align:portrait?'center':'left',maxWidth:portrait?u*.84:W*.85});
+  text(ctx,base.headline,portrait?W/2:W*.075,L.top,{shrink:.6,size:u*.026,weight:800,color:'rgba(244,247,253,.94)',spacing:.02,align:portrait?'center':'left',maxWidth:portrait?u*.84:W*.85});
   // Lyrics (or the track list) through a highlighted band.
   const {index,ease}=base.rollState(s),dim=[214,220,232],hot=[255,255,255];
   const highlight=(g,x,y,w,h)=>{const band=g.createLinearGradient(x,0,x+w,0);band.addColorStop(0,rgba(art.deep,.0));band.addColorStop(.12,rgba(art.deep,.62));band.addColorStop(.88,rgba(art.deep,.62));band.addColorStop(1,rgba(art.deep,0));g.fillStyle=band;g.fillRect(x,y+h*.06,w,h*.88);g.fillStyle=rgba(accent,.9);g.fillRect(x+w*.06,y+h*.06,Math.max(2,u*.004),h*.88);};

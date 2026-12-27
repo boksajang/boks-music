@@ -43,6 +43,9 @@ $env:UV_CACHE_DIR = Join-Path $RuntimeRoot 'uv-cache'
 $env:UV_PYTHON_INSTALL_DIR = Join-Path $RuntimeRoot 'python'
 $env:UV_PYTHON_BIN_DIR = Join-Path $RuntimeRoot 'python-bin'
 $env:UV_NO_MODIFY_PATH = '1'
+# Nothing outside the app folder: no Python entry in the registry.
+$env:UV_PYTHON_INSTALL_REGISTRY = '0'
+$env:CUDA_CACHE_PATH = Join-Path $ModelRoot 'cache\cuda'
 $env:HF_HOME = Join-Path $ModelRoot 'huggingface'
 $env:HF_HUB_CACHE = Join-Path $env:HF_HOME 'hub'
 $env:TORCH_HOME = Join-Path $ModelRoot 'torch'
@@ -83,7 +86,7 @@ if ($Profile -like 'stems-*') {
     & $uv pip install --python $python --only-binary :all: 'torch==2.8.0' 'torchvision==0.23.0' --index-url $torchIndex
     if ($LASTEXITCODE) { throw 'Stem PyTorch installation failed' }
     Write-Output '{"type":"progress","stage":"음원 분리 엔진 및 로컬 FFmpeg 설치 중"}'
-    & $uv pip install --python $python --only-binary :all: 'torch==2.8.0' 'torchvision==0.23.0' "audio-separator[$extra]==0.47.0" $onnxRuntime 'imageio-ffmpeg==0.6.0' 'numpy==2.2.6' 'numba==0.61.2' 'llvmlite==0.44.0' 'scipy==1.15.3'
+    & $uv pip install --python $python --only-binary :all: 'torch==2.8.0' 'torchvision==0.23.0' "audio-separator[$extra]==0.49.1" $onnxRuntime 'imageio-ffmpeg==0.6.0' 'numpy==2.2.6' 'numba==0.61.2' 'llvmlite==0.44.0' 'scipy==1.15.3'
     if ($LASTEXITCODE) { throw 'Stem dependency installation failed: compatible prebuilt Windows wheels are required; source compilation is disabled' }
     $helperArgs = @((Join-Path $PSScriptRoot 'prepare_stems.py'), '--root', $ModelRoot, '--profile', $Profile)
     if ($DownloadModels) { $helperArgs += '--download-models' }

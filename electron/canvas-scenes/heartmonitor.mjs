@@ -115,7 +115,7 @@ export default function heartmonitor(input){
   // Top bar: the title phrase with a small beating heart, and the channel number.
   const ts=u*(portrait?.026:.024);let hx=X0;
   ctx.fillStyle=rgba(ROSE,.65+.35*pulse);heartPath(ctx,hx+ts*.45,L.top-ts*.35,ts*.5*(1+.18*pulse));ctx.fill();hx+=ts*1.3;
-  if(base.headline)text(ctx,base.headline,hx,L.top,{size:ts,weight:700,color:rgba(HOT,.88),spacing:.22,maxWidth:(portrait?W*.6:W*.5)});
+  if(base.headline)text(ctx,base.headline,hx,L.top,{shrink:.6,size:ts,weight:700,color:rgba(HOT,.88),spacing:.22,maxWidth:(portrait?W*.6:W*.5)});
   text(ctx,`CH ${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,W-X0,L.top,{size:ts*.85,weight:700,color:rgba(DIM,.85),align:'right',spacing:.2});
 
   drawTrace(ctx,s.t,energy.level);

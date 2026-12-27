@@ -1,8 +1,12 @@
 import {assertYue2Input} from './yue2-input.mjs';
 
-export const INSTRUMENTAL_DURATIONS = Object.freeze([120,180,240,300]);
-export function validateInstrumentalDuration(value = 180) {
-  if(!INSTRUMENTAL_DURATIONS.includes(value))throw new Error('경음악 목표 길이는 2분, 3분, 4분, 5분 중에서 선택하세요.');
+// 곡 길이 (2026-12-15, user decision): the chosen length is the song's upper limit. YuE2 offers 2-5 minutes; ACE Music
+// 2-8 minutes (its own maximum is 10, and a vocal song gets the chosen length + 2 minutes of room).
+export const INSTRUMENTAL_DURATIONS = Object.freeze([120,180,240,300,360,420,480]);
+export const maxSongDuration = engineId => engineId === 'ace-music' ? 480 : 300;
+export function validateInstrumentalDuration(value = 180, engineId) {
+  const max=maxSongDuration(engineId);
+  if(!INSTRUMENTAL_DURATIONS.includes(value)||value>max)throw new Error(`곡 길이는 2분부터 ${max/60}분 사이에서 선택하세요.`);
   return value;
 }
 export const isNewInstrumental = request => request?.instrumental === true && request.operation === 'generate';

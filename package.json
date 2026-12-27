@@ -23,6 +23,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "latest",
+    "abcjs": "^6.7.3",
     "electron": "44.5.1",
     "electron-builder": "^26.15.3",
     "playwright": "latest",

@@ -47,7 +47,7 @@ export default function photo(input){
   if(s.frame){const [sx,sy,sw,sh]=L.spectrum;drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:[245,246,250],alpha:.85,x:sx,y:sy,width:sw,height:sh});}
   // Panel content: playlist title, lyrics or the track list, progress.
   const inner=pw*.82,ix=px+(pw-inner)/2;
-  text(ctx,base.headline,px+pw/2,py+(portrait?u*.065:H*.08),{size:u*.024,weight:800,color:'rgba(255,255,255,.9)',spacing:.02,align:'center',maxWidth:inner});
+  text(ctx,base.headline,px+pw/2,py+(portrait?u*.065:H*.08),{shrink:.6,size:u*.024,weight:800,color:'rgba(255,255,255,.9)',spacing:.02,align:'center',maxWidth:inner});
   const {index,ease}=base.rollState(s);
   const highlight=(g,x,y,w,h)=>{g.fillStyle='rgba(255,255,255,.1)';g.beginPath();g.roundRect(x+w*.04,y+h*.08,w*.92,h*.84,h*.16);g.fill();};
   if(vocal){const items=lyricsOf(i);roll(ctx,{x:ix-pw*.05,y:ly,w:inner+pw*.1,h:lh,rowH,anchor,index,ease,count:items.length,highlight,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],x,top,w,h,e,{align:'center',dim:[226,228,236],hot:[255,255,255],dimAlpha:.42})});}

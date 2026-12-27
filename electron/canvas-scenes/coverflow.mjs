@@ -102,7 +102,7 @@ export default function coverflow(input){
   // Title line at the top.
   if(base.headline){
    setFont(ctx,700,u*.019,.32);const w=Math.min(ctx.measureText(base.headline).width,W*.7),gap=u*.03,line=u*.05;
-   text(ctx,base.headline,W/2,L.top,{size:u*.019,weight:700,color:rgba(mix(accent,[255,255,255],.75),.92),spacing:.32,align:'center',baseline:'middle',maxWidth:W*.7});
+   text(ctx,base.headline,W/2,L.top,{shrink:.6,size:u*.019,weight:700,color:rgba(mix(accent,[255,255,255],.75),.92),spacing:.32,align:'center',baseline:'middle',maxWidth:W*.7});
    ctx.fillStyle=rgba(mix(accent,[255,255,255],.4),.55);ctx.fillRect(W/2-w/2-gap-line,L.top,line,Math.max(1,u*.0015));ctx.fillRect(W/2+w/2+gap,L.top,line,Math.max(1,u*.0015));
   }
   // Now playing: title, number and time, a hairline progress.

@@ -48,7 +48,7 @@ export default function spectrum(input){
   else roll(ctx,{x:lx+lw*.1,y:Math.max(ly,top),w:lw*.8,h:lh,rowH,anchor:0,index,ease,count:trackItems.length,fade:0,row:(g,n,x,y,w,h,e)=>trackRow(g,trackItems[n],x,y,w,h,e,{size:u*.028,accent:art.soft,dimAlpha:.45})});
   const [bx,by,bw]=L.bar;progressBar(ctx,bx,by,bw,u*.003,s.progress,{fill:rgba(art.soft),track:'rgba(255,255,255,.15)'});
   text(ctx,stamp(local),bx-u*.02,by+u*.004,{size:u*.015,color:'rgba(255,255,255,.65)',align:'right',baseline:'middle'});text(ctx,stamp(s.duration),bx+bw+u*.02,by+u*.004,{size:u*.015,color:'rgba(255,255,255,.65)',baseline:'middle'});
-  text(ctx,base.headline,W/2,L.top,{size:u*.024,weight:800,color:'rgba(255,255,255,.92)',spacing:.06,align:'center',maxWidth:W*.8});
+  text(ctx,base.headline,W/2,L.top,{shrink:.6,size:u*.024,weight:800,color:'rgba(255,255,255,.92)',spacing:.06,align:'center',maxWidth:W*.8});
  }
  function measureWidth(block){setFont(measure,block.weight,block.font,block.spacing);return Math.max(...block.lines.map(line=>measure.measureText(line).width));}
  return {draw,duration:base.total};

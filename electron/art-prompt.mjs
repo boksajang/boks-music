@@ -20,3 +20,13 @@ export function cleanArtPrompt(text){
   if(value.split(' ').length<8)throw new Error('AI가 앨범아트 설명문을 만들지 못했습니다. 다시 시도하세요.');
   return value;
 }
+/**
+ * A description the user typed (a PC without an AI agent): any language, since the local engine reads it
+ * from a UTF-8 file. Line breaks and control characters become spaces; the length is limited.
+ */
+export function cleanManualArtPrompt(text){
+  const value=String(text??'').replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\s+/g,' ').trim();
+  if(!value)throw new Error('앨범아트 설명을 입력하세요.');
+  if(value.length>ART_PROMPT_LIMIT)throw new Error(`앨범아트 설명은 ${ART_PROMPT_LIMIT}자 이내로 입력하세요. (지금 ${value.length}자)`);
+  return value;
+}

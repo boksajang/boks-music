@@ -121,13 +121,14 @@ export function parseNativeProgress(line) {
   return null;
 }
 
-async function unusedPort() {
+export async function unusedPort() {
   const server = net.createServer();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const port = server.address().port;
   await new Promise(resolve => server.close(resolve));
   return port;
 }
+export const killNative = child => kill(child);
 async function kill(child) {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') await new Promise(resolve => {
@@ -224,7 +225,9 @@ export async function runNative(request, { signal, onProgress = () => {}, log = 
       if (typeof abc !== 'string' || !abc.trim()) throw new Error('원곡 분석에서 악보를 얻지 못했습니다.');
       await fs.writeFile(path.join(request.outputDir,'source-score.abc'),abc,'utf8');
     }
-    const base = {style:request.style,lyrics:request.lyrics || '',cot:abc?'melody':'full',seed:request.seed,lm_seed:request.seed,lm_batch_size:1,synth_batch_size:1,output_format:'wav24',...(newInstrumentalRequest(request,{lora:!!instrumentalAdapter})||{}),...(instrumentalAdapter?{adapters:[{name:instrumentalAdapter.name,scale:1,ar_scale:1,nar_scale:0}]}:{})};
+    // 같은 멜로디로 다시 생성: the song's own score again (cot melody), a new seed renders the rest.
+    if (request.operation === 'generate' && typeof request.scoreAbc === 'string' && /^K:/m.test(request.scoreAbc)) abc = request.scoreAbc;
+    const base = {style:request.style,lyrics:request.lyrics || '',cot:abc?'melody':'full',seed:request.seed,lm_seed:request.seed,lm_batch_size:1,synth_batch_size:1,output_format:'wav24',...(newInstrumentalRequest(request,{lora:!!instrumentalAdapter})||{}),...(abc&&request.operation==='generate'?{cot:'melody'}:{}),...(instrumentalAdapter?{adapters:[{name:instrumentalAdapter.name,scale:1,ar_scale:1,nar_scale:0}]}:{})};
     const synth = async fields => {
       const response = await job('/synth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
       return parseNativeMultipart(Buffer.from(await response.arrayBuffer()),response.headers.get('content-type') || '');
@@ -243,6 +246,9 @@ export async function runNative(request, { signal, onProgress = () => {}, log = 
     const audioPath = path.join(request.outputDir,'audio'+result.extension);
     await fs.writeFile(audioPath,result.audio,{flag:'wx'});
     await fs.writeFile(path.join(request.outputDir,'replay.json'),JSON.stringify(result.replay,null,2));
+    // The score YuE2 wrote before rendering (cot=full): the song's 악보 보기 reads it.
+    if (typeof result.replay?.abc === 'string' && /^K:/m.test(result.replay.abc)) await fs.writeFile(path.join(request.outputDir,'score.abc'),result.replay.abc.trim()+'\n','utf8');
+    else if (request.scoreAbc && abc === request.scoreAbc) await fs.writeFile(path.join(request.outputDir,'score.abc'),abc.trim()+'\n','utf8');
     const metadata = {engine:'yue2.cpp',sourceCommit:sourceCatalog.sourceCommit,models:identities,seed:request.seed,replay:result.replay,audioInfo,instrumental:!!request.instrumental,...(request.instrumental&&request.operation==='generate'?{instrumentalMode:instrumentalAdapter?'lora-full':'direct',targetDurationSeconds:request.instrumentalDuration||180}:{}),listeningValidated:false};
     await fs.writeFile(path.join(request.outputDir,'native-result.json'),JSON.stringify(metadata,null,2));
     aborted(signal);

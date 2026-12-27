@@ -49,7 +49,7 @@ export async function installMacRuntime({option,settings,engineDirectory,signal,
   if(!option?.supported)throw new Error(option?.reason||'지원되지 않는 Mac 구성입니다.');
   const choice=macModelChoices.find(item=>item.id===option.id);if(!choice)throw new Error('등록되지 않은 Mac 모델입니다.');
   const root=path.join(settings.modelPath,'runtimes','darwin-arm64'),bundle=path.join(root,choice.id),downloads=path.join(settings.modelPath,'downloads');
-  await ensureSpace(bundle,option.requiredDiskGB*2**30);await mkdir(bundle,{recursive:true});
+  await ensureSpace(bundle,Math.max(1,option.requiredDiskGB)*2**30);await mkdir(bundle,{recursive:true});
   const receipt=path.join(bundle,'install-state.json');
   const record=value=>writeFile(receipt,JSON.stringify({id:choice.id,platform:'darwin',arch:'arm64',...value},null,2));
   const context={signal,onProgress,log};await record({status:'installing',startedAt:new Date().toISOString()});

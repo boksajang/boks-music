@@ -162,7 +162,7 @@ export default function subway(input){
   const signY=portrait?H*.06:H*.085,signX=portrait?u*.06:W*.05,br=u*.026;
   if(base.headline){
    noteBadge(ctx,signX+br,signY,br,line);
-   text(ctx,base.headline,signX+br*2+u*.022,signY,{size:u*.032,weight:800,color:rgba(ink),baseline:'middle',spacing:-.02,maxWidth:(portrait?W-u*.12:P.x-W*.05-u*.04)-br*2-u*.022-(portrait?0:u*.25)});
+   text(ctx,base.headline,signX+br*2+u*.022,signY,{shrink:.6,size:u*.032,weight:800,color:rgba(ink),baseline:'middle',spacing:-.02,maxWidth:(portrait?W-u*.12:P.x-W*.05-u*.04)-br*2-u*.022-(portrait?0:u*.25)});
   }
   if(!portrait)text(ctx,`${count}개 역  ·  ${stamp(totalTime)}`,P.x-u*.04,signY,{size:u*.018,weight:600,color:rgba(muted),align:'right',baseline:'middle',spacing:.02});
   if(base.headline){ctx.fillStyle=rgba(line);ctx.fillRect(signX,signY+u*.045,(portrait?W-u*.12:P.x-u*.04-signX),Math.max(2,u*.004));}

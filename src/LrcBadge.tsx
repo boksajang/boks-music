@@ -9,3 +9,8 @@ export function LrcBadge({track,open}:{track:Row;open?:()=>void}){
  const className=`lrc-badge${review?' review':''}`;
  return open?<button type="button" className={className} title={`${title} · 눌러서 가사 시간 조정`} aria-label={`${track.title} ${title}`} onClick={open}>{label}</button>:<span className={className} title={title}>{label}</span>;
 }
+/** 악보 badge: the song has the score its engine wrote (YuE2, ACE Music). With `open` it opens 악보 보기. */
+export function ScoreBadge({track,open}:{track:Row;open?:()=>void}){
+ if(!track?.hasScore)return null;
+ return open?<button type="button" className="score-badge" title="엔진이 쓴 악보가 있습니다 · 눌러서 악보 보기" aria-label={`${track.title} 악보 보기`} onClick={open}>악보</button>:<span className="score-badge" title="엔진이 쓴 악보가 있습니다">악보</span>;
+}

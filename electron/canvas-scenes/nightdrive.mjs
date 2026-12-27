@@ -203,8 +203,8 @@ export default function nightdrive(input){
    ctx.drawImage(cur.c,tx-lead,ty-lead+(1-wipe)*hh);ctx.restore();
    const sy=ty+cur.fit.height+u*.03,subA=old?clamp((wipe-.75)/.25,0,1):1;
    text(ctx,`TRACK ${pad2(i+1)} OF ${pad2(N)}   ·   NIGHT DRIVE   ·   ${stamp(s.duration)}`,tx,sy,{size:u*.017,weight:700,color:rgba(mix(a,[255,255,255],.35),.9),baseline:'middle',spacing:.22,maxWidth:portrait?u*.69:W*.4,alpha:subA});}
-  if(base.headline){const [hx,hy]=L.head;if(portrait)text(ctx,base.headline,W/2,hy,{size:u*.02,weight:700,color:'rgba(235,240,255,.75)',align:'center',baseline:'middle',spacing:.2,maxWidth:u*.8});
-   else{text(ctx,base.headline,hx,hy,{size:u*.02,weight:700,color:'rgba(235,240,255,.8)',align:'right',baseline:'middle',spacing:.2,maxWidth:W*.3});ctx.fillStyle=rgba(a);ctx.beginPath();ctx.arc(hx-Math.min(W*.3,(setFont(measure,700,u*.02,.2),measure.measureText(base.headline).width))-u*.02,hy,u*.006,0,TAU);ctx.fill();}}
+  if(base.headline){const [hx,hy]=L.head;if(portrait)text(ctx,base.headline,W/2,hy,{shrink:.6,size:u*.02,weight:700,color:'rgba(235,240,255,.75)',align:'center',baseline:'middle',spacing:.2,maxWidth:u*.8});
+   else{text(ctx,base.headline,hx,hy,{shrink:.6,size:u*.02,weight:700,color:'rgba(235,240,255,.8)',align:'right',baseline:'middle',spacing:.2,maxWidth:W*.3});ctx.fillStyle=rgba(a);ctx.beginPath();ctx.arc(hx-Math.min(W*.3,(setFont(measure,700,u*.02,.2),measure.measureText(base.headline).width))-u*.02,hy,u*.006,0,TAU);ctx.fill();}}
  }
  return {draw,duration:base.total};
 }

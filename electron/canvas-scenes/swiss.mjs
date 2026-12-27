@@ -73,7 +73,7 @@ export default function swiss(input){
 
   // Header captions on the grid.
   const cap=u*.017,capY=m;
-  if(base.headline)text(ctx,base.headline,X(0),capY,{size:cap,weight:700,color:rgba(ink),baseline:'top',spacing:.06,maxWidth:portrait?span(0,4):span(0,4)});
+  if(base.headline)text(ctx,base.headline,X(0),capY,{shrink:.6,size:cap,weight:700,color:rgba(ink),baseline:'top',spacing:.06,maxWidth:portrait?span(0,4):span(0,4)});
   text(ctx,`Nº ${number} / ${String(tracks.length).padStart(2,'0')}`,portrait?X(4):X(b0),capY,{size:cap,weight:700,color:rgba(ink),baseline:'top',spacing:.06});
   text(ctx,stamp(s.duration),X(cols-1)+colW,capY,{size:cap,weight:500,color:rgba(grey),baseline:'top',align:'right',spacing:.06});
   ctx.fillStyle=rgba(ink);ctx.fillRect(m,capY+u*.03,W-m*2,Math.max(1,u*.0015));

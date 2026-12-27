@@ -58,6 +58,28 @@ function launch(args, cwd) {
   child.stdin.on('error', () => {});
   return child;
 }
+// Login with the Claude subscription (never --console, which bills the API) in a window of its own: the CLI opens the
+// browser and may ask for a pasted code, so it needs a real console. The window closes by itself after a successful
+// login and stays open on a failure so its message can be read; the app watches `claude auth status` meanwhile.
+export function claudeLoginCommand(target, platform = process.platform) {
+  const args = [...target.args, 'auth', 'login', '--claudeai'];
+  if (platform === 'win32') {
+    const quote = value => /[\s"&|<>^()%!]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+    return { command: 'cmd.exe', args: ['/d', '/s', '/c', `"title Claude 로그인 & ${[target.command, ...args].map(quote).join(' ')} || pause"`], verbatim: true };
+  }
+  const shell = value => `'${value.replace(/'/g, `'\\''`)}'`;
+  const line = [...Object.entries(target.env || {}).map(([key, value]) => `${key}=${shell(value)}`), ...[target.command, ...args].map(shell)].join(' ');
+  return { command: 'osascript', args: ['-e', `tell application "Terminal" to do script ${JSON.stringify(line)}`, '-e', 'tell application "Terminal" to activate'], verbatim: false };
+}
+export function openClaudeLogin() {
+  const target = resolveClaudeExecutable();
+  const { command, args, verbatim } = claudeLoginCommand(target);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: claudeEnvironment(process.env, target.env), shell: false, windowsHide: false, windowsVerbatimArguments: verbatim, detached: true, stdio: 'ignore' });
+    child.once('error', error => reject(processError(error)));
+    child.once('spawn', () => { child.unref(); resolve({ opened: true }); });
+  });
+}
 function processError(error) {
   return Object.assign(new Error(error.code === 'ENOENT' ? 'Claude 실행 파일 또는 작업 폴더에 접근할 수 없습니다. 설치 상태를 다시 확인하세요.' : `Claude 실행 오류: ${error.message}`), { code: error.code });
 }

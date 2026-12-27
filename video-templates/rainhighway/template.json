@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "rainhighway",
+  "name": "비 내리는 고속도로",
+  "description": "비 오는 밤, 앞유리 너머로 젖은 고속도로와 가로등이 지나갑니다. 불빛을 굴절시키는 빗물이 바람에 밀려 위로 흐르고 가사도 함께 올라가며, 노래가 커지면 비가 잦아들고 끝에는 동이 틉니다",
+  "order": 38,
+  "renderer": "canvas",
+  "scene": "rainhighway",
+  "maxResolution": 2160,
+  "modes": [
+    "vocal"
+  ],
+  "requiresBackground": false,
+  "aspects": [
+    "16:9",
+    "9:16"
+  ],
+  "spectra": [
+    "bars",
+    "round-bars",
+    "blocks",
+    "mirror",
+    "wave",
+    "area"
+  ],
+  "recommendedSpectrum": "round-bars"
+}

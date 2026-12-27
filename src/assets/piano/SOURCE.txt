@@ -1,0 +1,10 @@
+Piano samples for 피아노로 듣기 (src/pianoSynth.ts)
+
+Source: VCSL Keys by Versilian Studios — "Grand Piano, K" sustain and release samples
+https://versilian-studios.com/vcsl-keys/
+License: Creative Commons 0 (CC0 1.0) — no attribution or royalties required.
+
+Selection (scripts/piano-samples.py): key centres A1–C7 — sustains of velocity layers 2, 3 and 4 with their natural
+decay (down to 48 dB under the peak, 1.5–14 s) and the layer-3 damper (release) samples; the SFZ region volume baked
+in with one scale for every file, Ogg Opus 80 kb/s. File names: p<MIDI key>_v<layer>_t<tune in cents>.ogg (sustain),
+r<MIDI key>_t<tune in cents>.ogg (damper).

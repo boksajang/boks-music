@@ -39,7 +39,7 @@ export default function tracklist(input){
   ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=Math.max(1.5,u*.003);ctx.beginPath();ctx.arc(mid,L.controls,u*.036,0,Math.PI*2);ctx.stroke();glyph(ctx,'pause',mid,L.controls,u*.026,'#fff');
   // Track list panel.
   ctx.fillStyle='rgba(255,255,255,.07)';ctx.beginPath();ctx.roundRect(px,py,pw,ph,u*.025);ctx.fill();ctx.strokeStyle='rgba(255,255,255,.1)';ctx.lineWidth=1;ctx.stroke();
-  text(ctx,base.headline||'PLAYLIST',px+u*.04,py+u*.055,{size:u*.027,weight:800,color:'#fff',spacing:.01,baseline:'middle',maxWidth:pw-u*.3});
+  text(ctx,base.headline||'PLAYLIST',px+u*.04,py+u*.055,{shrink:.6,size:u*.027,weight:800,color:'#fff',spacing:.01,baseline:'middle',maxWidth:pw-u*.3});
   text(ctx,`${tracks.length}곡 · ${stamp(totalTime)}`,px+pw-u*.04,py+u*.055,{size:u*.017,weight:500,color:'rgba(255,255,255,.65)',align:'right',baseline:'middle'});
   ctx.fillStyle='rgba(255,255,255,.1)';ctx.fillRect(px+u*.04,py+head-u*.012,pw-u*.08,1);
   const index=i,ease=easeOut(local/.7),size=u*.027;

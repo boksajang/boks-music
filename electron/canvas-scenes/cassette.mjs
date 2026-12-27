@@ -133,7 +133,7 @@ export default function cassette(input){
   const box=lh*.4;g.strokeStyle='#2a2d36';g.lineWidth=Math.max(1,lh*.018);g.strokeRect(lh*.12,lh*.12,box,box);text(g,side,lh*.12+box/2,lh*.12+box*.54,{size:box*.78,weight:800,color:'#2a2d36',align:'center',baseline:'middle'});
   const x0=lh*.12+box+lh*.16,x1=lw-lh*.12;
   text(g,`${String(num).padStart(2,'0')} / ${String(side==='A'?nA:N-nA).padStart(2,'0')}`,x1,lh*.22,{size:lh*.1,weight:700,color:'#5b6070',spacing:.1,align:'right',baseline:'middle'});
-  if(base.headline)text(g,base.headline,x0,lh*.22,{size:lh*.105,weight:700,color:'#3a3f4c',spacing:.18,baseline:'middle',maxWidth:x1-x0-lh*1.1});
+  if(base.headline)text(g,base.headline,x0,lh*.22,{shrink:.6,size:lh*.105,weight:700,color:'#3a3f4c',spacing:.18,baseline:'middle',maxWidth:x1-x0-lh*1.1});
   g.strokeStyle='rgba(60,90,150,.35)';g.lineWidth=Math.max(1,lh*.01);g.beginPath();g.moveTo(x0,lh*.69);g.lineTo(x1,lh*.69);g.stroke();
   // Title in ballpoint: slanted, slightly rotated, with a quick wavy underline.
   const fit=fitText(measure,tracks[i].title||'',{size:lh*.34,minSize:lh*.2,weight:700,lineHeight:1.1,maxWidth:(x1-x0)*.94,maxHeight:lh*.4,maxLines:1});
@@ -160,7 +160,7 @@ export default function cassette(input){
   const sc=hsl(art.hue,.42,.3);g.fillStyle=rgba(sc);portrait?g.fillRect(0,0,jw,spine):g.fillRect(0,0,spine,jh);
   g.save();if(portrait)g.translate(pad,spine/2);else{g.translate(spine/2,jh-pad);g.rotate(-Math.PI/2);}
   const sl=portrait?jw-pad*2:jh-pad*2,ss=spine*(portrait?.34:.36);text(g,'C-60 · STEREO',sl,0,{size:ss*.72,weight:700,color:'rgba(255,255,255,.7)',spacing:.2,align:'right',baseline:'middle'});
-  if(base.headline)text(g,base.headline,0,0,{size:ss,weight:800,color:'#fff',spacing:.12,baseline:'middle',maxWidth:sl*.66});g.restore();
+  if(base.headline)text(g,base.headline,0,0,{shrink:.6,size:ss,weight:800,color:'#fff',spacing:.12,baseline:'middle',maxWidth:sl*.66});g.restore();
   g.fillStyle='rgba(0,0,0,.12)';portrait?g.fillRect(0,spine,jw,Math.max(1,u*.002)):g.fillRect(spine,0,Math.max(1,u*.002),jh);
   g.restore();
   const [bx,by,bw]=box;

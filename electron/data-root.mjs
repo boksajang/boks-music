@@ -36,6 +36,7 @@ export const dataPaths=root=>({
  library:path.join(root,'library.json'),log:path.join(root,'logs','details.log'),projects:path.join(root,'projects'),
  chromium:path.join(root,'chromium'),temp:path.join(root,'tmp'),videoJobs:path.join(root,'video-jobs'),
  vocalCache:path.join(root,'vocal-cache'),waveformCache:path.join(root,'waveform-cache'),youtubeImports:path.join(root,'youtube-imports'),renderCache:path.join(root,'render-cache'),
+ aceSessions:path.join(root,'ace-sessions'),
 });
 
 /** Empties the temporary folder left by an earlier run (render profiles, child process temp files). */

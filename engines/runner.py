@@ -66,9 +66,9 @@ def stems(request, settings, output):
     if mode not in ("two", "multi"):
         raise RuntimeError("알 수 없는 Stem 분리 방식입니다.")
     stage("Multi-track 분리 모델 준비 중" if mode == "multi" else "Vocal / Instrumental 분리 모델 준비 중")
-    # Lyric analysis only needs the vocal: "singleStem" skips writing the other stem.
-    single = request.get("singleStem") if mode == "two" else None
-    if single not in (None, "Vocals", "Instrumental"):
+    # Lyric analysis only needs the vocal: "singleStem" skips writing the other stems.
+    single = request.get("singleStem")
+    if single not in ((None, "Vocals", "Instrumental") if mode == "two" else (None, "Vocals")):
         raise RuntimeError("알 수 없는 Stem 출력 지정입니다.")
     separator = Separator(output_dir=str(output), output_format="WAV", model_file_dir=str(Path(settings["modelPath"])/"stems"), output_single_stem=single)
     model = settings.get("stemModel", "model_bs_roformer_ep_317_sdr_12.9755.ckpt")
@@ -81,7 +81,7 @@ def stems(request, settings, output):
     if device == 'cuda':
         torch.cuda.reset_peak_memory_stats()
     separator.load_model(model_filename=model)
-    stage("보컬 / 악기별 6파트 분리 중" if mode == "multi" else "Vocal / Instrumental 분리 중")
+    stage("보컬 분리 중" if single == "Vocals" else "보컬 / 악기별 6파트 분리 중" if mode == "multi" else "Vocal / Instrumental 분리 중")
     try:
         # Short names keep Windows paths under 260 characters: the default "<source>_(Stem)_<model>"
         # name overflowed when long source names met deep job folders. "(Stem)" still drives stemLabel.
@@ -90,7 +90,15 @@ def stems(request, settings, output):
         raise RuntimeError("GPU 메모리가 부족해 선택한 분리 모델을 실행하지 못했습니다. 다른 GPU 작업을 종료하거나 기본 6파트 모델을 선택하세요.") from exc
     check_cancel()
     paths = [str((output/filename).resolve()) for filename in files]
-    if len(paths) != (6 if mode == "multi" else 1 if single else 2) or not all(Path(x).is_file() for x in paths):
+    if mode == "multi" and single and len(paths) == 6:
+        # audio-separator writes every stem of a multi-stem model whatever output_single_stem says: keep the
+        # requested one (the file name carries "(Vocals)") and remove the others.
+        keep = [x for x in paths if f"({single.lower()})" in Path(x).name.lower()]
+        for x in paths:
+            if x not in keep:
+                Path(x).unlink(missing_ok=True)
+        paths = keep
+    if len(paths) != (1 if single else 6 if mode == "multi" else 2) or not all(Path(x).is_file() for x in paths):
         raise RuntimeError("분리 결과 파일이 완전하지 않습니다.")
     raw_count = len(paths)
     emit("result", stems=paths, metadata=dict(engine="audio-separator", model=model, stemMode=mode, rawStemCount=raw_count, peakCudaAllocatedMB=round(torch.cuda.max_memory_allocated()/2**20) if torch.cuda.is_available() else 0, listeningValidated=False))

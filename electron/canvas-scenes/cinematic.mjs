@@ -49,7 +49,7 @@ export default function cinematic(input){
   if(s.frame){const [sx,sy,sw,sh]=L.spectrum;drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:light,alpha:.6,x:sx,y:sy,width:sw,height:sh});}
   // Letterbox: opens at the very start of the video, then holds.
   const bar=L.bars*easeOut(s.t/1.6+.15);ctx.fillStyle='#030406';ctx.fillRect(0,0,W,bar);ctx.fillRect(0,H-bar,W,bar);
-  text(ctx,base.headline,W/2,L.top,{size:u*.022,weight:600,color:'rgba(244,240,232,.9)',spacing:.18,align:'center',maxWidth:W*.8});
+  text(ctx,base.headline,W/2,L.top,{shrink:.6,size:u*.022,weight:600,color:'rgba(244,240,232,.9)',spacing:.18,align:'center',maxWidth:W*.8});
   // Footer: title, clock and a thin progress line inside the lower bar.
   const fy=H-bar-u*.03;
   text(ctx,tracks[i].title,portrait?u*.06:W*.06,fy,{size:u*.016,color:'rgba(240,236,228,.7)',spacing:.04,maxWidth:W*.6});

@@ -66,9 +66,11 @@ export function ellipsize(ctx,text,maxWidth){
  if(ctx.measureText(text).width>maxWidth){value=text.replace(/…$/,'');while(value&&ctx.measureText(value+'…').width>maxWidth)value=value.slice(0,-1);value+='…';}
  if(shortened.size>4000)shortened.clear();shortened.set(key,value);return value;
 }
-/** One line of text, ellipsized to maxWidth. */
-export function text(ctx,value,x,y,{size,weight=400,color='#fff',align='left',baseline='alphabetic',spacing=0,maxWidth=Infinity,alpha=1}={}){
- if(!value)return;setFont(ctx,weight,size,spacing);ctx.textAlign=align;ctx.textBaseline=baseline;ctx.fillStyle=color;ctx.globalAlpha=alpha;
+/** One line of text, ellipsized to maxWidth; shrink (0–1) first lets the letters get that much smaller. */
+export function text(ctx,value,x,y,{size,weight=400,color='#fff',align='left',baseline='alphabetic',spacing=0,maxWidth=Infinity,alpha=1,shrink=1}={}){
+ if(!value)return;setFont(ctx,weight,size,spacing);
+ if(shrink<1&&Number.isFinite(maxWidth)){const width=ctx.measureText(String(value)).width;if(width>maxWidth)setFont(ctx,weight,size*Math.max(shrink,maxWidth/width*.995),spacing);}
+ ctx.textAlign=align;ctx.textBaseline=baseline;ctx.fillStyle=color;ctx.globalAlpha=alpha;
  ctx.fillText(Number.isFinite(maxWidth)?ellipsize(ctx,value,maxWidth):String(value),x,y);ctx.globalAlpha=1;
 }
 /** Draws a fitted block (from fitText) with its first line top at y. */

@@ -120,8 +120,10 @@ export async function relocateEngineRecords(root,pairs,platform=process.platform
   if(!binary.includes('uv.Trampoline')||!pairs.some(([from])=>binary.toString('utf8').toLowerCase().includes(from.toLowerCase())))continue;
   const config=await readFile(path.join(path.dirname(path.dirname(launcher)),'pyvenv.cfg'),'utf8');
   const home=/^home\s*=\s*(.+?)\s*$/m.exec(config)?.[1];if(!home)throw new Error('pyvenv.cfg에 home이 없습니다.');
-  const source=path.join(home,'Lib','venv','scripts','nt',path.basename(launcher).toLowerCase());
-  if(!(await stat(source).catch(()=>null))?.isFile())throw new Error(`Python 실행기를 찾을 수 없습니다: ${source}`);
+  // Python 3.13 renamed the launcher venv copies in as python.exe/pythonw.exe to venvlauncher.exe/venvwlauncher.exe.
+  const name=path.basename(launcher).toLowerCase(),folder=path.join(home,'Lib','venv','scripts','nt');
+  let source=null;for(const candidate of [name,name==='pythonw.exe'?'venvwlauncher.exe':'venvlauncher.exe'])if((await stat(path.join(folder,candidate)).catch(()=>null))?.isFile()){source=path.join(folder,candidate);break;}
+  if(!source)throw new Error(`Python 실행기를 찾을 수 없습니다: ${path.join(folder,name)}`);
   const temporary=launcher+'.relocating';await copyFile(source,temporary);await rename(temporary,launcher);changed++;
  }catch(error){failures.push({file:launcher,reason:error.message});}
  return {changed,failures};

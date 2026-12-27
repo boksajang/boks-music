@@ -135,7 +135,7 @@ export default function bloodmoon(input){
   ctx.drawImage(ground,0,0);
 
   // Headline: thin, widely spaced, with a blade rule.
-  if(base.headline){const [hx,hy]=L.head,size=u*.03;text(ctx,base.headline,hx,hy,{size,weight:300,color:rgba(BONE,.82),align:L.align,baseline:'middle',spacing:.32,maxWidth:portrait?u*.8:W*.42});
+  if(base.headline){const [hx,hy]=L.head,size=u*.03;text(ctx,base.headline,hx,hy,{shrink:.6,size,weight:300,color:rgba(BONE,.82),align:L.align,baseline:'middle',spacing:.32,maxWidth:portrait?u*.8:W*.42});
    const rw=portrait?u*.16:W*.14,rx=portrait?hx-rw/2:hx;ctx.fillStyle=rgba(CRIMSON,.85);ctx.fillRect(rx,hy+size*.95,rw,Math.max(1,u*.0016));ctx.save();ctx.translate(rx+(portrait?rw/2:rw),hy+size*.95);ctx.rotate(Math.PI/4);ctx.fillRect(-u*.004,-u*.004,u*.008,u*.008);ctx.restore();}
   const num=roman(i+1),total2=roman(N),info=`${num} / ${total2}`;
 
