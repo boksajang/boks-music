@@ -1,4 +1,6 @@
-import {sceneBase,drawSpectrum,frameAt,fitText,drawBlock,setFont,ellipsize,layer,hash,random,clamp,lerp} from '../canvas-kit.mjs';
+import {sceneBase,drawSpectrum,fitText,drawBlock,setFont,ellipsize,layer,hash,random,clamp,lerp,smooth,fitHeadline,drawHeadline,loudnessOf,riseOf} from '../canvas-kit.mjs';
+import {NOISE,HEAD,QUAD,compile,glContext} from '../canvas-gl.mjs';
+import {PEN} from '../canvas-fonts.mjs';
 
 /**
  * 비 내리는 고속도로: driving alone at night, seen through the windshield. Drawn with WebGL2 in two passes:
@@ -8,16 +10,6 @@ import {sceneBase,drawSpectrum,frameAt,fitText,drawBlock,setFont,ellipsize,layer
  * The lyrics rise line by line in front of it; title and headline are ordinary 2D text too.
  */
 const LAMP_GAP=42,SPEED=22,WRAP=4200,CAM=1.25,MAX_SPRITES=1400,STRIDE=11;
-
-const NOISE=`
-uvec3 pcg(uvec3 v){v=v*1664525u+1013904223u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;v^=v>>16u;v.x+=v.y*v.z;v.y+=v.z*v.x;v.z+=v.x*v.y;return v;}
-vec3 hash3(vec3 p){return vec3(pcg(uvec3(ivec3(floor(p))+ivec3(70000))))/4294967295.;}
-float vnoise(vec2 p,float wrapY){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- float y0=mod(i.y,wrapY),y1=mod(i.y+1.,wrapY);
- return mix(mix(hash3(vec3(i.x,y0,7.)).x,hash3(vec3(i.x+1.,y0,7.)).x,f.x),mix(hash3(vec3(i.x,y1,7.)).x,hash3(vec3(i.x+1.,y1,7.)).x,f.x),f.y);}
-`;
-const HEAD='#version 300 es\nprecision highp float;precision highp int;\n';
-const QUAD=HEAD+'in vec2 corner;void main(){gl_Position=vec4(corner,0.,1.);}';
 
 // ---- Pass 1a: sky, asphalt, lane paint, barriers.
 const ROAD=HEAD+NOISE+`
@@ -164,16 +156,9 @@ void main(){
 
 // ---- One GL context for every instance: the editor, the picker's thumbnails and the renderer reuse it.
 let shared=null;
-function compile(gl,vs,fs){
- const program=gl.createProgram();
- for(const [type,source] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const shader=gl.createShader(type);gl.shaderSource(shader,source);gl.compileShader(shader);if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)&&!gl.isContextLost())throw Error('장면 셰이더 오류: '+gl.getShaderInfoLog(shader));gl.attachShader(program,shader);}
- gl.bindAttribLocation(program,0,'corner');gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS)&&!gl.isContextLost())throw Error('장면 셰이더 오류: '+gl.getProgramInfoLog(program));
- const at={};return {program,at:name=>name in at?at[name]:at[name]=gl.getUniformLocation(program,name)};
-}
 function renderer(){
  if(shared&&!shared.gl.isContextLost())return shared;
- const canvas=layer(16,16),gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'high-performance'});
- if(!gl||!gl.getExtension('EXT_color_buffer_float')&&!gl.getExtension('EXT_color_buffer_half_float'))throw Error('이 장면은 그래픽 카드의 WebGL2가 필요합니다. 그래픽 드라이버를 확인하세요.');
+ const canvas=layer(16,16),gl=glContext(canvas);
  const road=compile(gl,QUAD,ROAD),sprite=compile(gl,SPRITE_V,SPRITE_F),glass=compile(gl,QUAD,GLASS);
  const corners=gl.createBuffer(),quad=gl.createVertexArray(),batch=gl.createVertexArray(),data=gl.createBuffer(),values=new Float32Array(MAX_SPRITES*STRIDE);
  gl.bindBuffer(gl.ARRAY_BUFFER,corners);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
@@ -187,14 +172,9 @@ function renderer(){
 export default function rainhighway(input){
  const base=sceneBase(input,{hue:30}),{width:W,height:H,portrait,u}=base;
  const F=portrait?1.55:1.22,horizon=portrait?.52:.45,DASH=portrait?.17:.135;
- const TEXT=portrait?{y:H*.675,w:W*.84,size:u*.053,maxH:H*.10,gap:u*.046}:{y:H*.632,w:W*.80,size:u*.048,maxH:H*.14,gap:u*.038};
+ const TEXT=portrait?{y:H*.675,w:W*.86,size:u*.082,maxH:H*.12,gap:u*.040}:{y:H*.632,w:W*.80,size:u*.074,maxH:H*.18,gap:u*.032};
  const measure=layer(8,8).getContext('2d'),blocks=new Map(),shadows=new Map();
- // A long headline (song title and credit) gets tighter and smaller on one line, then breaks into two; "제목 | 표기" breaks at the bar.
- const headline=(()=>{const value=base.headline;if(!value)return null;const full=u*(portrait?.039:.034),room=W*(portrait?.86:.8),fits=(lines,size,spacing)=>{setFont(measure,600,size,spacing);return lines.every(line=>measure.measureText(line).width<=room);};
-  for(const [k,spacing] of [[1,.16],[1,.08],[.88,.06]])if(fits([value],full*k,spacing))return {lines:[value],font:full*k,spacing,lineHeight:1.5};
-  const cut=value.split(/\s*[|｜]\s*/).filter(Boolean),words=value.split(/\s+/);let lines=cut.length===2?cut:[value];
-  if(cut.length!==2&&words.length>1){setFont(measure,600,full,.06);let best=Infinity;for(let n=1;n<words.length;n++){const pair=[words.slice(0,n).join(' '),words.slice(n).join(' ')],width=Math.max(...pair.map(line=>measure.measureText(line).width));if(width<best){best=width;lines=pair;}}}
-  let k=1;while(k>.55&&!fits(lines,full*k,.06))k-=.03;setFont(measure,600,full*k,.06);return {lines:lines.map(line=>ellipsize(measure,line,room)),font:full*k,spacing:.06,lineHeight:1.5};})();
+ const headline=fitHeadline(measure,base.headline,{size:u*(portrait?.039:.034),room:W*(portrait?.86:.8)});
 
  // Apartment towers along the horizon: fixed directions, window by window.
  const r=random(hash('rainhighway-city')),towers=[];
@@ -203,20 +183,7 @@ export default function rainhighway(input){
   towers.push({a:a+wide/2,wide,tall:.012+floors*.0062,windows,beacon:floors>12});a+=wide+(r()<.45?.004+r()*.012:.05+r()*.16);}
  const ahead=[{x:0,z:46,sway:9,rate:.11,phase:1.1},{x:-3.5,z:78,sway:17,rate:.075,phase:.2},{x:3.5,z:112,sway:20,rate:.09,phase:3.8},{x:0,z:150,sway:15,rate:.06,phase:5.1}];
 
- /** How the song moves: loudness smoothed over some seconds against the song's own range (0 quiet … 1 loud). */
- const curves=new Map();
- function loudness(i,local,duration){
-  const analysis=input.analyses?.[i];if(!analysis||!(duration>1))return .35;
-  let curve=curves.get(i);
-  if(!curve||curve.analysis!==analysis){
-   const step=Math.max(1,duration/300),raw=[];for(let t=0;t<=duration;t+=step){let sum=0;for(const d of [.1,.5]){const bins=frameAt(analysis,Math.min(t+d*step,duration),base.fps)?.bins;if(bins)for(let b=8;b<64;b++)sum+=bins[b]/112;}raw.push(sum);}
-   const reach=Math.max(1,Math.round(4/step)),soft=raw.map((_,n)=>{let sum=0,w=0;for(let k=-reach;k<=reach;k++){const v=raw[n+k];if(v===undefined)continue;const g=1+Math.cos(Math.PI*k/(reach+1));sum+=v*g;w+=g;}return sum/w;});
-   const sorted=[...soft].sort((a,b)=>a-b),lo=sorted[Math.floor(sorted.length*.2)],hi=sorted[Math.floor(sorted.length*.88)];
-   curve={analysis,step,values:soft.map(v=>clamp((v-lo)/Math.max(.02,hi-lo),0,1))};curves.set(i,curve);
-  }
-  const at=local/curve.step,n=Math.floor(at),last=curve.values.length-1;return lerp(curve.values[clamp(n,0,last)],curve.values[clamp(n+1,0,last)],at-n);
- }
- const smooth=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);};
+ const loudness=loudnessOf(input,base.fps);
  function mood(i,local,duration){
   const open=smooth(.35,.9,loudness(i,local,duration)),dawn=duration>40?smooth(.80,.97,local/duration):0;
   return {open,dawn,rain:clamp(lerp(.92,.46,open)*(1-dawn*.86),0,1)};
@@ -290,38 +257,42 @@ export default function rainhighway(input){
  const passing=t=>{const z=LAMP_GAP-(t*SPEED%LAMP_GAP);return z/LAMP_GAP;};
  const interior=t=>{const p=passing(t);return .22+.78*Math.exp(-Math.pow((p-.34)/.20,2));};
 
- const block=(text,size,maxH,weight)=>{const key=`${size}|${text}`;if(!blocks.has(key)){if(blocks.size>60)blocks.clear();const fit=(top,width)=>fitText(measure,text,{size:top,minSize:size*.58,weight,lineHeight:1.34,maxWidth:width,maxHeight:maxH,spacing:-.012,maxLines:2});let b=fit(size,TEXT.w);
+ const block=(text,size,maxH)=>{const key=`${size}|${text}`;if(!blocks.has(key)){if(blocks.size>60)blocks.clear();const fit=(top,width)=>fitText(measure,text,{size:top,minSize:size*.58,weight:400,family:PEN,lineHeight:1.12,maxWidth:width,maxHeight:maxH,maxLines:2});let b=fit(size,TEXT.w);
   // Two lines of similar length instead of one word left over.
   if(b.lines.length>1)for(let w=TEXT.w*.96;w>TEXT.w*.5;w*=.96){const next=fit(b.font,w);if(next.font<b.font-.01||next.lines.length!==b.lines.length||next.lines.some(l=>l.endsWith('…')))break;b=next;}
   blocks.set(key,b);}return blocks.get(key);};
- /** Soft dark halo behind a text block, kept per line of text. */
- const halo=(key,b)=>{if(!shadows.has(key)){if(shadows.size>14)shadows.delete(shadows.keys().next().value);const pad=Math.ceil(b.font*.6),c=layer(TEXT.w+pad*2,b.height+pad*2),q=c.getContext('2d');q.filter=`blur(${b.font*.16}px)`;drawBlock(q,b,c.width/2,pad,{color:'rgba(2,5,12,.85)',align:'center'});q.filter=`blur(${b.font*.035}px)`;drawBlock(q,b,c.width/2,pad+b.font*.03,{color:'rgba(2,5,12,.55)',align:'center'});q.filter='none';shadows.set(key,{c,pad});}return shadows.get(key);};
+ /** A written line as pictures: the letters and their soft dark halo. Pictures move by fractions of a pixel, text would snap to whole ones. */
+ const written=b=>{const key=`${b.font}|${b.lines.join('/')}`;if(!shadows.has(key)){if(shadows.size>16)shadows.delete(shadows.keys().next().value);
+   const pad=Math.ceil(b.font*.6),w=TEXT.w+pad*2,h=b.height+pad*2,ink=layer(w,h),halo=layer(w,h),g=ink.getContext('2d'),q=halo.getContext('2d');
+   // A pen line needs a little more body on a moving picture: the outline is drawn along with the fill.
+   setFont(g,400,b.font,0,PEN);g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';g.lineWidth=b.font*.022;g.strokeStyle=g.fillStyle='#fff';
+   b.lines.forEach((line,n)=>{const y=pad+(n+.5)*b.font*b.lineHeight;g.strokeText(line,ink.width/2,y);g.fillText(line,ink.width/2,y);});
+   const dark=layer(w,h),k=dark.getContext('2d');k.drawImage(ink,0,0);k.globalCompositeOperation='source-in';k.fillStyle='rgb(2,5,12)';k.fillRect(0,0,dark.width,dark.height);
+   q.filter=`blur(${b.font*.15}px)`;q.globalAlpha=.9;q.drawImage(dark,0,0);q.filter=`blur(${b.font*.035}px)`;q.globalAlpha=.6;q.drawImage(dark,0,b.font*.025);q.filter='none';
+   shadows.set(key,{ink,halo});}return shadows.get(key);};
+ let tint=null;
  function words(ctx,b,cy,alpha,t,scale=1){
-  if(alpha<=.004)return;const h=halo(`${b.font}|${b.lines.join('/')}`,b);
-  ctx.save();ctx.translate(W/2,cy);ctx.scale(scale,scale);ctx.globalAlpha=alpha*Math.min(1,alpha*1.7);ctx.drawImage(h.c,-h.c.width/2,-b.height/2-h.pad);
+  if(alpha<=.004)return;const {ink,halo}=written(b),w=ink.width,h=ink.height;
   // The passing lamp glides over the letters as warm light.
-  const x=lerp(W*.65,-W*.65,clamp((.62-passing(t))/.55,0,1)),fill=ctx.createLinearGradient(x-W*.22,0,x+W*.22,0);fill.addColorStop(0,'#eef1f6');fill.addColorStop(.5,'#ffd9a4');fill.addColorStop(1,'#eef1f6');
-  drawBlock(ctx,b,0,-b.height/2,{color:fill,align:'center',alpha});ctx.restore();
+  if(!tint||tint.width<w||tint.height<h)tint=layer(Math.max(w,tint?.width||0),Math.max(h,tint?.height||0));
+  const g=tint.getContext('2d'),x=w/2+lerp(W*.65,-W*.65,clamp((.62-passing(t))/.55,0,1)),fill=g.createLinearGradient(x-W*.22,0,x+W*.22,0);fill.addColorStop(0,'#f1f2f4');fill.addColorStop(.5,'#ffd9a4');fill.addColorStop(1,'#f1f2f4');
+  g.globalCompositeOperation='copy';g.drawImage(ink,0,0);g.globalCompositeOperation='source-in';g.fillStyle=fill;g.fillRect(0,0,tint.width,tint.height);
+  ctx.save();ctx.imageSmoothingQuality='high';ctx.translate(W/2,cy);ctx.scale(scale,scale);ctx.globalAlpha=alpha*Math.min(1,alpha*1.7);ctx.drawImage(halo,-w/2,-h/2);ctx.globalAlpha=alpha;ctx.drawImage(tint,0,0,w,h,-w/2,-h/2,w,h);ctx.restore();
  }
- /** Lyrics rising like a slow roll: the sung line full and bright, sung ones drifting up and out, the next ones waiting below. */
- const timed=new Map();
+ /** Lyrics rising like a slow roll that never stops: the sung line full and bright, sung ones drifting up and out, the next ones waiting below. */
+ const rolls=new Map();
  function lyrics(ctx,s,t){
-  const {local}=s;if(!timed.has(s.i))timed.set(s.i,(s.track.cues||[]).filter(c=>Number.isFinite(c.start)&&String(c.text||'').trim()).sort((a,b)=>a.start-b.start));
-  const cues=timed.get(s.i);if(!cues.length)return;
-  // Each line glides into place around its start; quick lines get a shorter glide.
-  let n=-1;const glide=k=>k?Math.min(.42,(cues[k].start-cues[k-1].start)*.45):.42;while(n+1<cues.length&&cues[n+1].start-glide(n+1)<=local)n++;
-  const pos=n<0?-1:n-1+smooth(cues[n].start-glide(n),cues[n].start+glide(n)*.7,local);
-  // The roll leaves during long instrumental passages, so the road has the picture to itself.
-  const k=clamp(Math.floor(pos+.5),0,cues.length-1),line=cues[k],after=cues[k+1]?.start??Infinity,end=Math.min(Number.isFinite(line.end)&&line.end>line.start?line.end:line.start+5,after);
-  let show=local<cues[0].start?smooth(cues[0].start-2.4,cues[0].start-1,local):1;if(local>end&&after-end>6)show=Math.max(1-smooth(end+1,end+2.4,local),smooth(after-2.4,after-1,local));
-  show*=s.exit;if(show<=.004)return;
-  const at=j=>block(cues[j].text,TEXT.size,TEXT.maxH,600),step=j=>(at(j).height+at(j+1).height)/2+TEXT.gap,from=Math.floor(pos),part=pos-from;
-  const between=j=>j>=0&&j+1<cues.length?step(j):TEXT.size*1.34+TEXT.gap;
-  let y=TEXT.y-part*between(from);const rows=[];
+  const {local}=s;if(!rolls.has(s.i)){const cues=(s.track.cues||[]).filter(c=>Number.isFinite(c.start)&&String(c.text||'').trim()).sort((a,b)=>a.start-b.start);rolls.set(s.i,{cues,at:riseOf(cues)});}
+  const {cues,at:rise}=rolls.get(s.i);if(!cues.length)return;
+  // The words leave while nobody sings, so the road has the picture to itself.
+  const show=(local<cues[0].start?smooth(cues[0].start-2.8,cues[0].start-.9,local):s.words)*s.exit;if(show<=.004)return;
+  const pos=rise(local),at=j=>block(cues[j].text,TEXT.size,TEXT.maxH),step=j=>(at(j).height+at(j+1).height)/2+TEXT.gap,from=Math.floor(pos),part=pos-from;
+  const between=j=>j>=0&&j+1<cues.length?step(j):TEXT.size*1.12+TEXT.gap;
+  let y=TEXT.y-part*between(from)-(1-show)*TEXT.gap*.6;const rows=[];
   for(let j=from,top=y;j>=from-3;j--){rows.push([j,top]);top-=between(j-1);}
   for(let j=from+1,top=y+between(from);j<=from+4;j++){rows.push([j,top]);top+=between(j);}
   const reach=portrait?H*.20:H*.235,below=portrait?H*.185:H*.205;
-  for(const [j,cy] of rows){if(j<0||j>=cues.length)continue;const near=clamp(1-Math.abs(j-pos),0,1),e=near*near*(3-2*near),d=cy-TEXT.y,fade=1-smooth(.35,1,d<0?-d/reach:d/below);words(ctx,at(j),cy,show*fade*lerp(d<0?.52:.60,1,e),t,lerp(.80,1,e));}
+  for(const [j,cy] of rows){if(j<0||j>=cues.length)continue;const e=1-smooth(.12,1,Math.abs(j-pos)),d=cy-TEXT.y,fade=(1-smooth(.35,1,d<0?-d/reach:d/below))*(cues[j].start<=local?s.shown(cues[j]):1);words(ctx,at(j),cy,show*fade*lerp(d<0?.42:.50,1,e),t,lerp(.80,1,e));}
  }
 
  function draw(ctx,time){
@@ -329,10 +300,9 @@ export default function rainhighway(input){
   ctx.drawImage(paint(t,s,m),0,0);
   const first=(s.track.cues||[]).find(c=>Number.isFinite(c.start))?.start??Infinity;
   // Opening title while the car drives and nobody sings yet.
-  const until=Math.min(first-2.2,local<first?8:0);if(until>2.2){const a=clamp((local-.9)/1.3,0,1)*clamp((until-local)/.9,0,1);if(a>0)words(ctx,block(s.track.title||'',TEXT.size*1.35,TEXT.maxH,600),TEXT.y,a*a*(3-2*a),t);}
+  const until=Math.min(first-2.2,local<first?8:0);if(until>2.2){const a=clamp((local-.9)/1.3,0,1)*clamp((until-local)/.9,0,1);if(a>0)words(ctx,block(s.track.title||'',TEXT.size*1.3,TEXT.maxH),TEXT.y,a*a*(3-2*a),t);}
   lyrics(ctx,s,t);
-  if(headline){const size=headline.font,step=size*headline.lineHeight,top=H*(portrait?.075:.085)-step*(headline.lines.length-1)*(portrait?.25:.5);setFont(ctx,600,size,headline.spacing);ctx.textAlign='center';ctx.textBaseline='middle';
-   headline.lines.forEach((line,n)=>{const y=top+n*step;ctx.globalAlpha=.55*s.show;ctx.fillStyle='#02050c';ctx.fillText(line,W/2+size*.08,y+size*.07);ctx.globalAlpha=.88*s.show;ctx.fillStyle='#f1ece2';ctx.fillText(line,W/2+size*.08,y);});ctx.globalAlpha=1;}
+  drawHeadline(ctx,headline,W/2,H*(portrait?.075:.085),{alpha:s.show,portrait});
   // On the dashboard: song, progress and the measured spectrum, dim like instruments.
   const pad=W*(portrait?.09:.055),by=H-u*(portrait?.062:.040),size=u*(portrait?.026:.0215);ctx.textAlign='left';setFont(ctx,600,size,.02);ctx.textBaseline='alphabetic';
   ctx.globalAlpha=.72*s.show;ctx.fillStyle='#e9d9c0';const name=ellipsize(ctx,s.track.title||'',W*(portrait?.46:.36));ctx.fillText(name,pad,by);

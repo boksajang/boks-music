@@ -1,4 +1,4 @@
-import { createCanvasScene, unpackAnalysis, boundedBitmap } from '../canvas-scene.mjs';
+import { createCanvasScene, unpackAnalysis, boundedBitmap, loadSceneFonts } from '../canvas-scene.mjs';
 
 // Frames are drawn at exact timestamps (frame / fps), never wall-clock time, so output is smooth at any speed.
 const bridge = window.boksCanvasRender;
@@ -18,6 +18,7 @@ async function encoderConfig({ width, height, fps, bitrate }) {
 bridge.onJob(async job => {
   try {
     const started = performance.now();
+    await loadSceneFonts(job.scene);
     const [background, ...arts] = await Promise.all([bitmap(job.background, 4096), ...job.arts.map(bytes => bitmap(bytes, Math.min(2048, Math.max(1024, Math.min(job.width, job.height)))))]);
     const scene = createCanvasScene({ scene: job.scene, width: job.width, height: job.height, tracks: job.tracks, options: job.options, images: { background, arts }, analyses: job.analyses.map(unpackAnalysis) });
     const canvas = new OffscreenCanvas(job.width, job.height), ctx = canvas.getContext('2d', { alpha: false });

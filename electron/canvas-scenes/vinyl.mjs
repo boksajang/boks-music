@@ -45,7 +45,7 @@ export default function vinyl(input){
   drawBlock(ctx,titleOf(i),hx,L.head[1]+u*.03+rise,{color:'#fff6ec',align,alpha:show});
   const {index,ease}=base.rollState(s),dim=[214,200,186],hot=[255,248,238];
   const highlight=(g,x,y,w,h)=>{g.fillStyle=rgba(warm,.95);g.beginPath();g.arc(align==='center'?x+w*.02:x+u*.008,y+h/2,u*.006,0,Math.PI*2);g.fill();};
-  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:items.length,highlight:align==='center'?null:highlight,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],align==='center'?x:x+u*.03,top,align==='center'?w:w-u*.03,h,e,{align,dim,hot,dimAlpha:.38,scale:.08})});}
+  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:items.length,highlight:align==='center'?null:highlight,bandAlpha:s.words,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],align==='center'?x:x+u*.03,top,align==='center'?w:w-u*.03,h,e,{alpha:s.shown(n),align,dim,hot,dimAlpha:.38,scale:.08})});}
   else roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:trackItems.length,row:(g,n,x,top,w,h,e)=>trackRow(g,trackItems[n],x,top,w,h,e,{size:u*.028,dim,hot,accent:warm})});
   const [bx,by,bw]=L.bar;progressBar(ctx,bx,by,bw,u*.0035,s.progress,{fill:rgba(warm),track:'rgba(255,235,215,.16)'});
   text(ctx,stamp(local),bx,by+u*.03,{size:u*.015,color:'rgba(255,240,226,.7)'});text(ctx,stamp(s.duration),bx+bw,by+u*.03,{size:u*.015,color:'rgba(255,240,226,.7)',align:'right'});

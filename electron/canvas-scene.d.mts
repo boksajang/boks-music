@@ -14,3 +14,5 @@ export function boundedBitmap(blob:Blob,limit:number):Promise<ImageBitmap>;
 export function unpackAnalysis(item:any):any;
 
 export function drawSpectrum(ctx:CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D,input:{kind?:string;bins?:number[];waveform?:number[];color?:string;tint?:number[];alpha?:number;amp?:number;x:number;y:number;width:number;height:number}):void;
+
+export function loadSceneFonts(scene?:string):Promise<void[]>;

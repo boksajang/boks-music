@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "harvest",
+  "name": "익어가는 들녘",
+  "description": "안개 낀 새벽의 초록 논이 노래와 함께 익어 갑니다. 바람이 벼 이삭을 물결처럼 훑고, 노래가 커지면 햇살이 들판을 지나며, 끝에는 고개 숙인 황금 들녘에 노을이 집니다",
+  "order": 39,
+  "renderer": "canvas",
+  "scene": "harvest",
+  "maxResolution": 2160,
+  "modes": [
+    "vocal"
+  ],
+  "requiresBackground": false,
+  "aspects": [
+    "16:9",
+    "9:16"
+  ],
+  "spectra": [
+    "bars",
+    "round-bars",
+    "blocks",
+    "mirror",
+    "wave",
+    "area"
+  ],
+  "recommendedSpectrum": "round-bars"
+}

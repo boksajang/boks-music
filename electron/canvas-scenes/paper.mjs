@@ -48,7 +48,7 @@ export default function paper(input){
   text(ctx,`TRACK ${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,tx,ty+titleH+u*.035+rise,{size:u*.018,weight:500,color:'rgba(60,56,64,.62)',align:'center',maxWidth:portrait?cw*.84:cw*.38,alpha:show});
   // Lyrics: three centered lines, the current one dark and slightly larger.
   const lx=cw*lxr,ly=ch*lyr,{index,ease}=base.rollState(s);
-  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor:1,index,ease,count:items.length,fade:.2,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],x,top,w,h,e,{align:'center',dim:[150,146,150],hot:ink,dimAlpha:.55,scale:.07})});}
+  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor:1,index,ease,count:items.length,fade:.2,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],x,top,w,h,e,{alpha:s.shown(n),align:'center',dim:[150,146,150],hot:ink,dimAlpha:.55,scale:.07})});}
   else roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor:1,index,ease,count:trackItems.length,fade:.2,row:(g,n,x,top,w,h,e)=>trackRow(g,trackItems[n],x+w*.04,top,w*.92,h,e,{size:u*.03,dim:[150,146,150],hot:ink,accent:art.accent,dimAlpha:.55})});
   // Spectrum, controls and progress.
   if(s.frame){const [sxr,syr,swr,shr]=L.spectrum;drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:mix(art.accent,ink,.15),alpha:.9,x:cw*sxr,y:ch*syr,width:cw*swr,height:ch*shr});}

@@ -13,11 +13,13 @@ const unresolved=(track?:Row)=>!track?.lyricTiming?.cues?.length||track.lyricTim
  * sidebar badge. */
 export function videoWork(jobs:Row[]){
  const videos=jobs.filter(job=>job.type==='video').sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
- const latest=new Map<string,Row>();for(const job of videos){const key=job.playlistId||job.result?.playlistId||job.id;if(!latest.has(key))latest.set(key,job);}
+ // The latest attempt for the same songs of a playlist counts; videos of other chosen songs stand on their own.
+ const keyOf=(job:Row)=>[job.playlistId||job.result?.playlistId||job.id,...[...(job.videoTrackIds||[])].sort()].join('|');
+ const latest=new Map<string,Row>();for(const job of videos){const key=keyOf(job);if(!latest.has(key))latest.set(key,job);}
  return {
   active:videos.filter(job=>['queued','running'].includes(job.status)),
   waiting:videos.filter(job=>job.status==='needs-confirmation'),
-  failed:videos.filter(job=>['failed','interrupted'].includes(job.status)&&latest.get(job.playlistId||job.result?.playlistId||job.id)===job),
+  failed:videos.filter(job=>['failed','interrupted'].includes(job.status)&&latest.get(keyOf(job))===job),
  };
 }
 

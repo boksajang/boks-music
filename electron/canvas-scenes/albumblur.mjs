@@ -55,7 +55,7 @@ export default function albumblur(input){
   // Lyrics (or the track list) through a highlighted band.
   const {index,ease}=base.rollState(s),dim=[214,220,232],hot=[255,255,255];
   const highlight=(g,x,y,w,h)=>{const band=g.createLinearGradient(x,0,x+w,0);band.addColorStop(0,rgba(art.deep,.0));band.addColorStop(.12,rgba(art.deep,.62));band.addColorStop(.88,rgba(art.deep,.62));band.addColorStop(1,rgba(art.deep,0));g.fillStyle=band;g.fillRect(x,y+h*.06,w,h*.88);g.fillStyle=rgba(accent,.9);g.fillRect(x+w*.06,y+h*.06,Math.max(2,u*.004),h*.88);};
-  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:items.length,highlight,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],align==='center'?x:x+w*.1,top,w*(align==='center'?1:.86),h,e,{align,dim,hot,dimAlpha:.4})});}
+  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:items.length,highlight,bandAlpha:s.words,row:(g,n,x,top,w,h,e)=>lyricRow(g,items[n],align==='center'?x:x+w*.1,top,w*(align==='center'?1:.86),h,e,{alpha:s.shown(n),align,dim,hot,dimAlpha:.4})});}
   else roll(ctx,{x:lx,y:ly,w:lw,h:lh,rowH,anchor,index,ease,count:trackItems.length,highlight,row:(g,n,x,top,w,h,e)=>trackRow(g,trackItems[n],x+w*.1,top,w*.84,h,e,{size:u*.03,dim,hot,accent:art.soft})});
  }
  return {draw,duration:base.total};

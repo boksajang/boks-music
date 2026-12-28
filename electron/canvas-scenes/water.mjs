@@ -78,7 +78,7 @@ export default function water(input){
   if(vocal){const {index,ease}=base.rollState(s),fadeOut=s.exit;
    for(let k=0;k<3;k++){const n=index-k;if(n<0)continue;const b=blockOf(i,n);let y,a,c;
     if(k===0){y=lerp(HY+b.height*.6,slot(0),ease);a=1;c='#ffffff';}else{y=lerp(slot(k-1),slot(k),ease);a=k===1?lerp(1,.42,ease):lerp(.42,0,ease);c=rgba(mix(art.soft,[255,255,255],.45));}
-    if(a<=.01)continue;if(portrait&&k===2)continue;glyphBlock(ag,b,tx,y,k===0?c:c,a*fadeOut,align);}}
+    if(a<=.01)continue;if(portrait&&k===2)continue;glyphBlock(ag,b,tx,y,k===0?c:c,a*fadeOut*s.shown(n),align);}}
   else{const [lx,ly,lw,lh,size]=L.list,rowH=size*2.05,rows=Math.max(3,Math.floor(lh/rowH)),anchor=Math.floor((rows-1)/2),{index,ease}=base.rollState(s);
    roll(ag,{x:lx,y:ly,w:lw,h:rows*rowH,rowH,anchor,index,ease,count:tracks.length,fade:.2,
     row:(g,n,x,top,w,h,e)=>{const cyRow=top+h/2,a=.45+.55*e,color=rgba(mix([206,214,228],[255,255,255],e));setFont(g,700,size*.8,.06);g.textBaseline='middle';g.globalAlpha=a;g.fillStyle=e>.5?rgba(mix(art.soft,[255,255,255],.2)):color;

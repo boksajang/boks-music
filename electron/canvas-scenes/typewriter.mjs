@@ -46,7 +46,7 @@ export default function typewriter(input){
   if(room>.4){const dt=clamp(room/titleChars,.035,.11);let t=type(tr.title||'',1.3,dt,{bold:true});type(`— ${String(i+1).padStart(2,'0')} / ${String(N).padStart(2,'0')} —`,t,dt*.6,{skip:2});}
   else{rows.push({r:0,start:-1,bold:true,instant:true,chars:rowsOf(tr.title||'')[0].map(c=>({...c,t:-1,dx:0,dy:0,rot:0,inkV:.9,variant:0})),end:-1,crAt:-.8,lf:3});r=3;}
   cues.forEach((c,k)=>{const next=k+1<cues.length?cues[k+1].start:D,end=Math.min(c.start+8,Number.isFinite(c.end)&&c.end>c.start?c.end:next,next),from=Math.max(c.start,ready),count=[...(c.text||'')].filter(ch=>!/\s/.test(ch)).length||1;
-   const window=Math.max(.5,Math.min((end-c.start)*.82,next-from-.75)),dt=clamp(window/count,.04,.14);const lastRow=rows.length;ready=type(c.text||' ',from,dt);for(let n=lastRow;n<rows.length;n++){if(n===rows.length-1)rows[n].crAt=Math.min(rows[n].end+.35,Math.max(rows[n].end+.12,next-.42));}ready=rows[rows.length-1].crAt+.42;});
+   const window=Math.max(.5,Math.min((end-c.start)*.82,next-from-.75)),dt=clamp(window/count,.04,.14);const lastRow=rows.length;ready=type(c.text||' ',from,dt);for(let n=lastRow;n<rows.length;n++){rows[n].cue=c;if(n===rows.length-1)rows[n].crAt=Math.min(rows[n].end+.35,Math.max(rows[n].end+.12,next-.42));}ready=rows[rows.length-1].crAt+.42;});
   return {rows,D};
  });
  /** Carriage offset (how far the paper has moved left) and the sheet row at the print line. */
@@ -68,9 +68,9 @@ export default function typewriter(input){
   // Uneven strike: one edge of the slug hits lighter.
   const fade=g.createLinearGradient(0,variant===1?0:SP,0,variant===1?SP:0);fade.addColorStop(0,'rgba(0,0,0,.45)');fade.addColorStop(.5,'rgba(0,0,0,0)');g.fillStyle=fade;if(variant)g.fillRect(0,0,SP,SP);
   g.globalCompositeOperation='source-over';return c;});
- function strike(ctx,c,x0,y0,local,bold){
+ function strike(ctx,c,x0,y0,local,bold,alpha=1){
   if(c.ch===' ')return;const age=local-c.t,fresh=age<.14&&age>=0?1-age/.14:0,sx=x0+c.x+adv(c.ch)/2+c.dx,sy=y0+c.dy;
-  ctx.save();ctx.translate(sx,sy);ctx.rotate(c.rot);const s=1+fresh*.06;ctx.globalAlpha=clamp(c.inkV+fresh*.3,0,1);ctx.drawImage(glyph(c.ch,c.variant,bold),-SP/2*s,-SP/2*s,SP*s,SP*s);
+  ctx.save();ctx.translate(sx,sy);ctx.rotate(c.rot);const s=1+fresh*.06;ctx.globalAlpha=clamp(c.inkV+fresh*.3,0,1)*alpha;ctx.drawImage(glyph(c.ch,c.variant,bold),-SP/2*s,-SP/2*s,SP*s,SP*s);
   if(fresh>0){ctx.globalAlpha=fresh*.5;ctx.drawImage(glyph(c.ch,(c.variant+1)%3,bold),-SP/2*s,-SP/2*s,SP*s,SP*s);}ctx.restore();ctx.globalAlpha=1;
  }
  const rowCache=lru(24);
@@ -141,7 +141,9 @@ export default function typewriter(input){
   const curl=ctx.createLinearGradient(0,platenY-F*1.2,0,platenY);curl.addColorStop(0,'rgba(60,40,20,0)');curl.addColorStop(1,'rgba(60,40,20,.28)');ctx.fillStyle=curl;ctx.fillRect(paperX,platenY-F*1.2,PW,F*1.2);
   // Typed rows: finished rows from cache, the row under the print point stroke by stroke.
   for(const row of p.rows){const yy=y0+row.r*GAP;if(yy<-GAP||yy>platenY+GAP*.5)continue;
-   const done=row.instant||row.end<local-.15;if(done&&row.start<=local)ctx.drawImage(rowLayer(i,row),x0-F*.5,yy-GAP/2);else if(row.start<=local)for(const c of row.chars){if(c.t>local)break;strike(ctx,c,x0,yy,local,row.bold);}}
+   // The ink of the lyrics pales while nobody sings; the title stays on the sheet.
+   const ink=row.cue?s.shown(row.cue):1;if(ink<=0)continue;
+   const done=row.instant||row.end<local-.15;if(done&&row.start<=local){ctx.globalAlpha=ink;ctx.drawImage(rowLayer(i,row),x0-F*.5,yy-GAP/2);ctx.globalAlpha=1;}else if(row.start<=local)for(const c of row.chars){if(c.t>local)break;strike(ctx,c,x0,yy,local,row.bold,ink);}}
   ctx.restore();
   // Platen and carriage: the rubber roller with knobs at both ends, paper bail with two rollers.
   const left=paperX-F*1.4,right=paperX+PW+F*1.4,turn=(car.row*GAP-feed+pull)/platenR;

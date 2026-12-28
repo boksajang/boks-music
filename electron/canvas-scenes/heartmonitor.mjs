@@ -137,11 +137,11 @@ export default function heartmonitor(input){
   if(vocal){
    const line=base.lineState(s),{index,ease}=base.rollState(s),cues=s.track.cues||[],cy=LY+LH*.38;
    // Before the first line the song title is written in after the restart spike.
-   const cur=index>=0?lineSprite(`${i}:${index}`):lineSprite(`${i}:-1`),prev=index>0?lineSprite(`${i}:${index-1}`):index===0?lineSprite(`${i}:-1`):null;
+   const cur=index>=0?lineSprite(`${i}:${index}`):lineSprite(`${i}:-1`),prev=index>0?(s.shown(index-1)>.5?lineSprite(`${i}:${index-1}`):null):index===0?lineSprite(`${i}:-1`):null;
    const kk=index>=0?clamp((local-cues[index].start)/.5,0,1):clamp((local-WAKE-.15)/.6,0,1);
-   const fade=clamp((s.duration-local-.3)/.6,0,1);scanWrite(ctx,cur,prev,LX-cur.pad,cy,kk,fade);
+   const fade=clamp((s.duration-local-.3)/.6,0,1);scanWrite(ctx,cur,prev,LX-cur.pad,cy,kk,fade*(index>=0?s.shown(index):1));
    const nextCue=cues[index+1];
-   if(nextCue&&Number.isFinite(nextCue.start)&&line.next<12)text(ctx,nextCue.text||'',LX,cy+cur.h/2+L.ls*.2,{size:L.ls*.46,weight:500,color:rgba(DIM,.75*ease*fade),maxWidth:LW,baseline:'top'});
+   if(nextCue&&Number.isFinite(nextCue.start)&&line.next<12)text(ctx,nextCue.text||'',LX,cy+cur.h/2+L.ls*.2,{size:L.ls*.46,weight:500,color:rgba(DIM,.75*ease*fade*s.words),maxWidth:LW,baseline:'top'});
   }else{
    const [tx,ty,tw]=L.title,t=lineSprite(`${i}:-1`),kk=clamp((local-WAKE-.15)/.6,0,1),prev=i>0?lineSprite(`${i-1}:-1`):null;
    scanWrite(ctx,t,kk<1?prev:null,tx-t.pad,ty,kk);

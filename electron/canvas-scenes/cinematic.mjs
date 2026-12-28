@@ -44,7 +44,7 @@ export default function cinematic(input){
   const rule=ctx.createLinearGradient(W/2-ruleW,0,W/2+ruleW,0);rule.addColorStop(0,'rgba(255,255,255,0)');rule.addColorStop(.5,rgba(light,.7));rule.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=rule;ctx.fillRect(W/2-ruleW,ruleY,ruleW*2,Math.max(1,u*.0015));
   // Lyrics: three large centered lines; the current one glows a little with the music.
   const {index,ease}=base.rollState(s),top=Math.max(ly,ruleY+u*.04);
-  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:top,w:lw,h:lh,rowH,anchor:1,index,ease,count:items.length,fade:.22,row:(g,n,x,y,w,h,e)=>lyricRow(g,items[n],x,y,w,h,e,{align:'center',dim:[200,198,196],hot:mix([255,255,255],light,.15+energy.level*.2),dimAlpha:.3,scale:.1})});}
+  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:top,w:lw,h:lh,rowH,anchor:1,index,ease,count:items.length,fade:.22,row:(g,n,x,y,w,h,e)=>lyricRow(g,items[n],x,y,w,h,e,{alpha:s.shown(n),align:'center',dim:[200,198,196],hot:mix([255,255,255],light,.15+energy.level*.2),dimAlpha:.3,scale:.1})});}
   else roll(ctx,{x:lx+lw*.15,y:top,w:lw*.7,h:lh,rowH,anchor:1,index,ease,count:trackItems.length,fade:.22,row:(g,n,x,y,w,h,e)=>trackRow(g,trackItems[n],x,y,w,h,e,{size:u*.036,dim:[200,198,196],accent:light,dimAlpha:.35})});
   if(s.frame){const [sx,sy,sw,sh]=L.spectrum;drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:light,alpha:.6,x:sx,y:sy,width:sw,height:sh});}
   // Letterbox: opens at the very start of the video, then holds.

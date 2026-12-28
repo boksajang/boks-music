@@ -134,7 +134,7 @@ export default function forge(input){
  function rows(i){return rowsOf(i,()=>{
   const cues=(tracks[i].cues||[]).filter(c=>Number.isFinite(c.start)),first=cues.length?cues[0].start:Infinity,list=[];
   if(first>2.6)list.push({text:tracks[i].title||' ',start:Math.min(.55,first-2),title:true});
-  for(const c of cues)list.push({text:c.text||' ',start:c.start,title:false});
+  for(const c of cues)list.push({text:c.text||' ',start:c.start,title:false,cue:c});
   // Each row after the first is preceded by a one-row plate feed that ends just before it is punched.
   list.forEach((row,k)=>{const gap=k?row.start-list[k-1].start:1;row.lead=clamp(gap*.45,.12,.42);});
   return list;});}
@@ -184,13 +184,13 @@ export default function forge(input){
   // Engraved rows: the newest at the press line, older ones carried upward and fading.
   const t0=L.top-L.rowH;
   for(let k=list.length-1;k>=0;k--){
-   const row=list[k],age=local-row.start;if(age<0)continue;
+   const row=list[k],age=local-row.start,shown=s.shown(row.cue);if(age<0||shown<=0)continue;
    const y=L.cy+(k-feed-out)*L.rowH;if(y<t0)break;if(y>H)continue;
    const sp=sprites(i,k),slam=age<.1?1+.05*(1-age/.1):1,dist=feed+out-k;
-   ctx.globalAlpha=clamp(1-(dist-1.5)*.28,.2,1);
+   ctx.globalAlpha=clamp(1-(dist-1.5)*.28,.2,1)*shown;
    if(slam!==1){ctx.save();ctx.translate(W/2,y);ctx.scale(slam,slam);ctx.drawImage(sp.c,-sp.w/2,-sp.h/2);ctx.restore();}else ctx.drawImage(sp.c,W/2-sp.w/2,y-sp.h/2);
    ctx.globalAlpha=1;
-   const T=tempOf(age)*quench;
+   const T=tempOf(age)*quench*shown;
    if(T>.004){ctx.save();ctx.translate(W/2,y);ctx.scale(1,.32);radialGlow(ctx,0,0,sp.width*.62+u*.05,HEAT[2],.2*T);ctx.restore();drawHot(ctx,i,k,W/2,y,T);}
    if(age<.4){const p=age/.4;ctx.save();ctx.translate(W/2,y);ctx.scale(1,.3);radialGlow(ctx,0,0,sp.width*(.4+p*.5),[255,240,214],.5*(1-p)*(1-p));ctx.restore();}
   }

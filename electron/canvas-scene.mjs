@@ -1,4 +1,5 @@
-import {drawSpectrum,frameAt} from './canvas-kit.mjs';
+import {drawSpectrum,frameAt,sungCues} from './canvas-kit.mjs';
+import {loadFonts,SCENE_FONTS} from './canvas-fonts.mjs';
 import {analyzeAudioFrame} from './audio-frame.mjs';
 import albumblur from './canvas-scenes/albumblur.mjs';
 import photo from './canvas-scenes/photo.mjs';
@@ -38,15 +39,16 @@ import streetlamp from './canvas-scenes/streetlamp.mjs';
 import typewriter from './canvas-scenes/typewriter.mjs';
 import inkbleed from './canvas-scenes/inkbleed.mjs';
 import rainhighway from './canvas-scenes/rainhighway.mjs';
+import harvest from './canvas-scenes/harvest.mjs';
 
 /**
  * GPU canvas scenes. A scene draws one frame for a given time on a 2D canvas, so the same code drives
  * the editor preview and the WebCodecs renderer (no screenshots).
  */
-const SCENES={albumblur,photo,vinyl,paper,cinematic,spectrum,tracklist,cassette,crt,radio,vumeter,polaroid,rainwindow,water,phone,neon,kinetic,karaoke,swiss,coverflow,subway,forge,bloodmoon,rockstage,vhs,graffiti,fisheye,nightdrive,boombox,loveletter,heartmonitor,rose,sakura,silentfilm,streetlamp,typewriter,inkbleed,rainhighway};
+const SCENES={albumblur,photo,vinyl,paper,cinematic,spectrum,tracklist,cassette,crt,radio,vumeter,polaroid,rainwindow,water,phone,neon,kinetic,karaoke,swiss,coverflow,subway,forge,bloodmoon,rockstage,vhs,graffiti,fisheye,nightdrive,boombox,loveletter,heartmonitor,rose,sakura,silentfilm,streetlamp,typewriter,inkbleed,rainhighway,harvest};
 export const CANVAS_SCENES=Object.freeze(Object.keys(SCENES));
 /** Scene modules, for the render cache identity. */
-export const CANVAS_SCENE_FILES=Object.freeze(['./canvas-kit.mjs','./audio-frame.mjs',...CANVAS_SCENES.map(id=>`./canvas-scenes/${id}.mjs`)]);
+export const CANVAS_SCENE_FILES=Object.freeze(['./canvas-kit.mjs','./canvas-gl.mjs','./canvas-fonts.mjs','./audio-frame.mjs',...CANVAS_SCENES.map(id=>`./canvas-scenes/${id}.mjs`)]);
 export {drawSpectrum};
 
 /** Decodes the packed analysis produced by the renderer (same format as the HTML scene). */
@@ -60,8 +62,12 @@ export function unpackAnalysis(item){
 export function createCanvasScene({scene,...input}){
  const make=SCENES[scene];
  if(!make)throw Error('지원하지 않는 GPU 영상 장면입니다.');
- return make({...input,options:{...input.options},images:input.images||{},analyses:input.analyses||[]});
+ const tracks=input.options?.mode==='vocal'?(input.tracks||[]).map(track=>({...track,cues:sungCues(track.cues,track.duration)})):input.tracks;
+ return make({...input,tracks,options:{...input.options},images:input.images||{},analyses:input.analyses||[]});
 }
+
+/** Loads the fonts a scene draws with; without a scene, those of every scene (the editor switches between them). */
+export const loadSceneFonts=scene=>loadFonts(scene===undefined?undefined:SCENE_FONTS[scene]||[]);
 
 /** Decodes an image no larger than `limit` on its long side (album art is drawn at most about that size). */
 export async function boundedBitmap(blob,limit){
@@ -101,7 +107,8 @@ export function mountCanvasPreview(host,{scene,tracks=[],options={},duration,ass
  const rows=tracks.map(track=>({...track,duration:Number(track.duration)||Number(duration)||0}));
  const analyses=rows.map(()=>null);
  const build=()=>{try{instance=createCanvasScene({scene:current.scene,width,height,tracks:rows,options:current.options,images:media,analyses});}catch(error){instance=null;console.error(error);}};
- const ready=(rows.length?Promise.all([loadBitmap(assets.backgroundUrl,2048,controller.signal),...rows.map(track=>loadBitmap(track.artUrl,1024,controller.signal))]):Promise.resolve([null])).then(([background,...arts])=>{
+ const fonts=loadSceneFonts().catch(error=>console.error(error));
+ const ready=fonts.then(()=>rows.length?Promise.all([loadBitmap(assets.backgroundUrl,2048,controller.signal),...rows.map(track=>loadBitmap(track.artUrl,1024,controller.signal))]):Promise.resolve([null])).then(([background,...arts])=>{
   media={background,arts};
   if(disposed)return;
   if(!rows.length){ctx.fillStyle='#0b0f18';ctx.fillRect(0,0,width,height);return;}
@@ -123,6 +130,12 @@ export function mountCanvasPreview(host,{scene,tracks=[],options={},duration,ass
   update:next=>{current={scene:next.scene??current.scene,options:next.options??current.options};if(media&&rows.length)build();},
   dispose:()=>{disposed=true;controller.abort();cancelAnimationFrame(frame);observer.disconnect();if(media)release();else ready.then(release);}};
 }
+// A scene that changes through the song shows its name-giving moment in the template list (share of the song).
+const THUMBNAIL_MOMENT={harvest:.72};
+function momentOf(scene,track,time){
+ const share=THUMBNAIL_MOMENT[scene];if(!share||!track?.duration)return time;
+ const cue=(track.cues||[]).find(cue=>Number.isFinite(cue.start)&&cue.start>=share*track.duration);return cue?Math.min(track.duration,cue.start+1.6):share*track.duration;
+}
 export {frameAt};
 
 /** One still frame of a scene for the template picker (same drawing code as the video). */
@@ -130,7 +143,7 @@ export function renderSceneThumbnail(canvas,{scene,tracks=[],options={},images={
  try{
   const rows=tracks.map(track=>({...track,duration:Number(track.duration)||0}));
   if(!rows.length)return false;
-  createCanvasScene({scene,width:canvas.width,height:canvas.height,tracks:rows,options:{...options,width:canvas.width,height:canvas.height},images,analyses:[]}).draw(canvas.getContext('2d',{alpha:false}),time);
+  createCanvasScene({scene,width:canvas.width,height:canvas.height,tracks:rows,options:{...options,width:canvas.width,height:canvas.height},images,analyses:[]}).draw(canvas.getContext('2d',{alpha:false}),momentOf(scene,rows[0],time));
   return true;
  }catch(error){console.error(error);return false;}
 }

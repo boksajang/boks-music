@@ -146,11 +146,10 @@ export default function bloodmoon(input){
     if(local>.55)slashIn(ctx,b,x,cy,local-.55);
    }else{
     const b=lineBlock(i,c),x=leftOf(b),age=local-line.start;
-    if(c>0&&age<.6){const pb=lineBlock(i,c-1);crackOut(ctx,pb,leftOf(pb),cy,age);}
+    if(c>0&&age<.6&&s.shown(c-1)>.5){const pb=lineBlock(i,c-1);crackOut(ctx,pb,leftOf(pb),cy,age);}
     else if(c===0&&age<.6){const tb=titleBlock(i);crackOut(ctx,tb,leftOf(tb),cy,age);}
-    // In a long gap the line sinks back into the dark.
-    const quiet=Number.isFinite(line.next)?line.next:duration-local,dim=quiet>3.5&&local>line.end+1.5?lerp(1,.38,clamp((local-line.end-1.5)/1.2,0,1)):1;
-    if(age>=.08)slashIn(ctx,b,x,cy,age-.08,dim*s.exit);
+    // In an interlude and after the last line the words sink into the dark.
+    if(age>=.08)slashIn(ctx,b,x,cy,age-.08,s.shown(c)*s.exit);
    }
    // Song: numeral, title and time at the foot.
    const [ix,iy]=L.info,isz=u*.022;setFont(measure,700,isz,.2);const nw=measure.measureText(info).width;

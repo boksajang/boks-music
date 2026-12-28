@@ -130,9 +130,9 @@ export default function neon(input){
    wash(W/2,cy,Math.min(current.w*.6,W*.5),current.h*1.05,color,.32*on);
    // The other row: the line that just went dark fades away, then the next line's glass appears.
    const row=(c+1)%2,gap=Number.isFinite(nextGap)?nextGap:6,outEnd=Math.min(1.5,gap*.45),inEnd=Math.min(2.2,gap*.8);
-   if(c>0&&age<outEnd){const prev=lineTube(i,c-1),after=clamp(1-age/.22,0,1),other=rowY(prev,row);place(ctx,prev,W/2,other,clamp((outEnd-age)/Math.max(.2,outEnd*.4),0,1)*show,after*.7);emit(prev,W/2,other,after*.7);}
-   if(c+1<cues.length&&age>outEnd){const next=lineTube(i,c+1);place(ctx,next,W/2,rowY(next,row),clamp((age-outEnd)/Math.max(.15,inEnd-outEnd),0,1)*s.exit,0);}
-   place(ctx,current,W/2,cy,s.exit,on);emit(current,W/2,cy,on);
+   if(c>0&&age<outEnd&&s.shown(c-1)>.5){const prev=lineTube(i,c-1),after=clamp(1-age/.22,0,1),other=rowY(prev,row);place(ctx,prev,W/2,other,clamp((outEnd-age)/Math.max(.2,outEnd*.4),0,1)*show,after*.7);emit(prev,W/2,other,after*.7);}
+   if(c+1<cues.length&&age>outEnd){const next=lineTube(i,c+1);place(ctx,next,W/2,rowY(next,row),clamp((age-outEnd)/Math.max(.15,inEnd-outEnd),0,1)*s.exit*s.words,0);}
+   place(ctx,current,W/2,cy,s.exit*s.shown(c),on);emit(current,W/2,cy,on);
   }
 
   // Small signs: the song title in warm white and the track number box; both relight with each song.

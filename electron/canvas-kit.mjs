@@ -8,6 +8,8 @@ export const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 export const lerp=(a,b,t)=>a+(b-a)*t;
 export const easeOut=t=>1-Math.pow(1-clamp(t,0,1),3);
 export const easeInOut=t=>{t=clamp(t,0,1);return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;};
+/** Smooth step from 0 at a to 1 at b. */
+export const smooth=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);};
 export const stamp=n=>{n=Math.max(0,Math.floor(Number(n)||0));const s=String(n%60).padStart(2,'0');return n>=3600?`${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${s}`:`${Math.floor(n/60)}:${s}`;};
 export const layer=(w,h)=>(typeof OffscreenCanvas==='function'?new OffscreenCanvas(Math.max(1,Math.ceil(w)),Math.max(1,Math.ceil(h))):Object.assign(document.createElement('canvas'),{width:Math.max(1,Math.ceil(w)),height:Math.max(1,Math.ceil(h))}));
 export const rgba=([r,g,b],a=1)=>`rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`;
@@ -35,7 +37,7 @@ export function accentOf(image,fallbackHue=215){
 export function palette({hue,sat,luma=.35}){return {hue,luma,accent:hsl(hue,Math.max(.55,sat),.6),soft:hsl(hue,sat*.7,.78),glow:hsl(hue,Math.max(.6,sat),.55),deep:hsl(hue,sat*.55,.09),mid:hsl(hue,sat*.45,.2),ink:hsl(hue,sat*.25,.95)};}
 
 // ---- Text ---------------------------------------------------------------------------------------
-export function setFont(ctx,weight,size,spacing=0){ctx.font=`${weight} ${size}px ${FONT}`;ctx.letterSpacing=`${spacing*size}px`;}
+export function setFont(ctx,weight,size,spacing=0,family=FONT){ctx.font=`${weight} ${size}px ${family}`;ctx.letterSpacing=`${spacing*size}px`;}
 // Wraps like CSS `word-break: keep-all; overflow-wrap: anywhere`.
 export function wrap(ctx,text,maxWidth){
  const lines=[];let line='';
@@ -51,11 +53,11 @@ export function wrap(ctx,text,maxWidth){
  return lines.length?lines:[''];
 }
 /** Shrinks in 5% steps until the wrapped block fits, down to a floor. */
-export function fitText(ctx,text,{size,minSize,weight,lineHeight,maxWidth,maxHeight,spacing=0,maxLines=Infinity}){
+export function fitText(ctx,text,{size,minSize,weight,lineHeight,maxWidth,maxHeight,spacing=0,maxLines=Infinity,family=FONT}){
  let font=size,lines;
- for(;;){setFont(ctx,weight,font,spacing);lines=wrap(ctx,text,maxWidth);if((lines.length*font*lineHeight<=maxHeight+1&&lines.length<=maxLines)||font<=minSize)break;font*=.95;}
+ for(;;){setFont(ctx,weight,font,spacing,family);lines=wrap(ctx,text,maxWidth);if((lines.length*font*lineHeight<=maxHeight+1&&lines.length<=maxLines)||font<=minSize)break;font*=.95;}
  if(lines.length>maxLines){lines=lines.slice(0,maxLines);lines[maxLines-1]=ellipsize(ctx,lines[maxLines-1]+'…',maxWidth);}
- return {font,lines,height:lines.length*font*lineHeight,weight,lineHeight,spacing};
+ return {font,lines,height:lines.length*font*lineHeight,weight,lineHeight,spacing,family};
 }
 // Ellipsized strings are the same every frame: measured once per text, font and width.
 const shortened=new Map();
@@ -75,8 +77,25 @@ export function text(ctx,value,x,y,{size,weight=400,color='#fff',align='left',ba
 }
 /** Draws a fitted block (from fitText) with its first line top at y. */
 export function drawBlock(ctx,block,x,y,{color='#fff',align='left',alpha=1}={}){
- setFont(ctx,block.weight,block.font,block.spacing);ctx.textAlign=align;ctx.textBaseline='top';ctx.fillStyle=color;ctx.globalAlpha=alpha;
+ setFont(ctx,block.weight,block.font,block.spacing,block.family);ctx.textAlign=align;ctx.textBaseline='top';ctx.fillStyle=color;ctx.globalAlpha=alpha;
  block.lines.forEach((line,n)=>ctx.fillText(line,x,y+n*block.font*block.lineHeight+block.font*(block.lineHeight-1)/2));ctx.globalAlpha=1;
+}
+
+/**
+ * A headline that may be long (song title and credit): tighter and smaller on one line first, then two lines.
+ * "제목 | 표기" breaks at the bar, other text where both lines are about equally wide.
+ */
+export function fitHeadline(measure,value,{size,room,weight=600,family=FONT}){
+ if(!value)return null;const fits=(lines,font,spacing)=>{setFont(measure,weight,font,spacing,family);return lines.every(line=>measure.measureText(line).width<=room);},done=(lines,font,spacing)=>({lines,font,spacing,weight,family});
+ for(const [k,spacing] of [[1,.16],[1,.08],[.88,.06]])if(fits([value],size*k,spacing))return done([value],size*k,spacing);
+ const cut=value.split(/\s*[|｜]\s*/).filter(Boolean),words=value.split(/\s+/);let lines=cut.length===2?cut:[value];
+ if(cut.length!==2&&words.length>1){setFont(measure,weight,size,.06,family);let best=Infinity;for(let n=1;n<words.length;n++){const pair=[words.slice(0,n).join(' '),words.slice(n).join(' ')],width=Math.max(...pair.map(line=>measure.measureText(line).width));if(width<best){best=width;lines=pair;}}}
+ let k=1;while(k>.55&&!fits(lines,size*k,.06))k-=.03;setFont(measure,weight,size*k,.06,family);return done(lines.map(line=>ellipsize(measure,line,room)),size*k,.06);
+}
+export function drawHeadline(ctx,headline,x,y,{alpha=1,portrait=false,color='#f1ece2',shade='#02050c'}={}){
+ if(!headline)return;const {font,lines,spacing,weight,family}=headline,step=font*1.5,top=y-step*(lines.length-1)*(portrait?.25:.5);
+ setFont(ctx,weight,font,spacing,family);ctx.textAlign='center';ctx.textBaseline='middle';
+ lines.forEach((line,n)=>{const at=top+n*step;ctx.globalAlpha=.55*alpha;ctx.fillStyle=shade;ctx.fillText(line,x+font*.08,at+font*.07);ctx.globalAlpha=.88*alpha;ctx.fillStyle=color;ctx.fillText(line,x+font*.08,at);});ctx.globalAlpha=1;
 }
 
 // ---- Images -------------------------------------------------------------------------------------
@@ -197,6 +216,22 @@ export function energyAt(analysis,time,fps=30){
  return out;
 }
 
+/** How a song moves: loudness smoothed over some seconds against the song's own range (0 quiet … 1 loud). */
+export function loudnessOf(input,fps=30){
+ const curves=new Map();
+ return (i,local,duration)=>{
+  const analysis=input.analyses?.[i];if(!analysis||!(duration>1))return .35;
+  let curve=curves.get(i);
+  if(!curve||curve.analysis!==analysis){
+   const step=Math.max(1,duration/300),raw=[];for(let t=0;t<=duration;t+=step){let sum=0;for(const d of [.1,.5]){const bins=frameAt(analysis,Math.min(t+d*step,duration),fps)?.bins;if(bins)for(let b=8;b<64;b++)sum+=bins[b]/112;}raw.push(sum);}
+   const reach=Math.max(1,Math.round(4/step)),soft=raw.map((_,n)=>{let sum=0,w=0;for(let k=-reach;k<=reach;k++){const v=raw[n+k];if(v===undefined)continue;const g=1+Math.cos(Math.PI*k/(reach+1));sum+=v*g;w+=g;}return sum/w;});
+   const sorted=[...soft].sort((a,b)=>a-b),lo=sorted[Math.floor(sorted.length*.2)],hi=sorted[Math.floor(sorted.length*.88)];
+   curve={analysis,step,values:soft.map(v=>clamp((v-lo)/Math.max(.02,hi-lo),0,1))};curves.set(i,curve);
+  }
+  const at=local/curve.step,n=Math.floor(at),last=curve.values.length-1;return lerp(curve.values[clamp(n,0,last)],curve.values[clamp(n+1,0,last)],at-n);
+ };
+}
+
 /** Spectrum geometry shared with video-spectrum.mjs; `tint` replaces the mono color. */
 export function drawSpectrum(ctx,{kind='bars',bins=[],waveform=[],color='mono',tint,alpha=1,amp=1,x,y,width:w,height:h}){
  // The first 8 of 64 log bins all read the same ~12 Hz FFT bin (inaudible, near zero): not drawn.
@@ -260,6 +295,58 @@ export function progressBar(ctx,x,y,w,h,value,{track='rgba(255,255,255,.18)',fil
  if(knob){ctx.beginPath();ctx.arc(x+w*p,y+h/2,knob,0,Math.PI*2);ctx.fill();}
 }
 
+// ---- Lyric timing -------------------------------------------------------------------------------
+/**
+ * Until when a line stays on screen. A stored end earlier than the next start was measured on the singing. Confirmed and
+ * uploaded lines only have their start (their end is the next start, or the end of the song): those are taken to last
+ * as long as the song's lines usually do. Where nobody sings for a while afterwards — an interlude, the ending — the
+ * line gets `gone`, the moment it leaves the picture.
+ */
+export function sungCues(cues,duration){
+ const timed=(cues||[]).map((cue,n)=>({cue,n})).filter(({cue})=>Number.isFinite(cue.start)).sort((a,b)=>a.cue.start-b.cue.start);
+ if(!timed.length)return cues||[];
+ const total=Number(duration)>0?Number(duration):Infinity,gaps=timed.slice(1).map(({cue},k)=>cue.start-timed[k].cue.start).filter(gap=>gap>.3).sort((a,b)=>a-b);
+ const usual=clamp(gaps.length>2?gaps[Math.floor(gaps.length/2)]:6,2.5,9),out=[...cues];
+ timed.forEach(({cue,n},k)=>{
+  const last=k===timed.length-1,limit=last?total:timed[k+1].cue.start,measured=Number.isFinite(cue.end)&&cue.end>cue.start&&cue.end<limit-.05?cue.end:null;
+  const until=Math.min(limit,Math.max(measured??0,cue.start+usual)),quiet=limit-until>(last?1:3.5);
+  out[n]={...cue,...(measured===null&&quiet?{end:until}:{}),...(quiet?{gone:until}:{})};
+ });
+ return out;
+}
+/** 1 while lyrics belong on screen, 0 during interludes and after the last line; the next line fades in just before it starts. */
+export function wordsShown(cues,local){
+ let current=null,next=Infinity;for(const cue of cues||[]){if(!Number.isFinite(cue.start))continue;if(cue.start<=local){if(!current||cue.start>=current.start)current=cue;}else next=Math.min(next,cue.start);}
+ return Number.isFinite(current?.gone)?Math.max(1-smooth(current.gone,current.gone+1.5,local),Number.isFinite(next)?smooth(next-2.2,next-.7,local):0):1;
+}
+/**
+ * How much of one line belongs on screen: a line sung before an interlude leaves with it and does not come back,
+ * a line still to come waits for the end of the interlude. Without a cue (a title in the list) it counts as already sung.
+ */
+export function lineShown(cues,cue,local){
+ const start=cue?Number(cue.start):-Infinity;if(Number.isNaN(start)||start>local)return wordsShown(cues,local);
+ let shown=1;for(const other of cues||[])if(Number.isFinite(other.gone)&&other.start>=start&&other.start<=local)shown=Math.min(shown,1-smooth(other.gone,other.gone+1.5,local));
+ return shown;
+}
+/**
+ * Position in a rising list of lines (0 = first line in place). The list drifts slowly while a line is sung and
+ * swells over to the next one around its start; speed never jumps, so nothing starts or stops abruptly.
+ */
+export function riseOf(cues){
+ const n=cues.length,points=[];if(!n)return ()=>0;
+ cues.forEach((cue,k)=>{const gap=(cues[k+1]?.start??cue.start+6)-cue.start,before=k?cue.start-cues[k-1].start:6;
+  points.push([cue.start+Math.min(.45,gap*.2,before*.2),k-.07]);points.push([cue.start+gap-Math.min(1.7,gap*.34),k+.09]);});
+ points.unshift([cues[0].start-3,-.6]);
+ // Two points can only coincide when lines share a start: keep the time moving.
+ for(let k=1;k<points.length;k++)points[k][0]=Math.max(points[k][0],points[k-1][0]+.02);
+ const slopes=points.map((_,k)=>{const a=k%2?k:k-1,b=a+1;return a<0||!points[b]?0:(points[b][1]-points[a][1])/(points[b][0]-points[a][0]);});slopes[0]=.05;
+ return time=>{
+  const last=points.length-1;if(time<=points[0][0])return points[0][1]+(time-points[0][0])*slopes[0];if(time>=points[last][0])return points[last][1]+Math.min(.12,(time-points[last][0])*slopes[last]);
+  let k=0;while(points[k+1][0]<time)k++;const [x0,y0]=points[k],[x1,y1]=points[k+1],h=x1-x0,p=(time-x0)/h,limit=3*(y1-y0)/h,m0=Math.min(slopes[k],limit),m1=Math.min(slopes[k+1],limit);
+  return y0*(1+2*p)*(1-p)*(1-p)+m0*h*p*(1-p)*(1-p)+y1*p*p*(3-2*p)+m1*h*p*p*(p-1);
+ };
+}
+
 // ---- Scene base ---------------------------------------------------------------------------------
 /** Timing, per-track art/palette, audio and content (lyrics or the track list) shared by scenes. */
 export function sceneBase({width,height,tracks,options,images={},analyses=[]},{hue=215}={}){
@@ -272,7 +359,7 @@ export function sceneBase({width,height,tracks,options,images={},analyses=[]},{h
   const t=clamp(Number(time)||0,0,total);let i=0;for(let n=offsets.length-1;n>=0;n--)if(offsets[n]<=t){i=n;break;}
   const track=tracks[i]||{title:'',duration:0,cues:[]},duration=Number(track.duration)||0,local=clamp(t-offsets[i],0,duration);
   const enter=easeOut(local/1.15),exit=duration>3?easeOut((duration-local)/.75):1;
-  return {t,i,track,duration,local,progress:duration?local/duration:0,enter,exit,show:Math.min(enter,exit),energy:energyAt(analyses[i],local,fps),frame:frameAt(analyses[i],local,fps)};
+  return {t,i,track,duration,local,progress:duration?local/duration:0,enter,exit,show:Math.min(enter,exit),words:vocal?wordsShown(track.cues,local):1,shown:line=>vocal?lineShown(track.cues,typeof line==='number'?track.cues?.[line]:line,local):1,energy:energyAt(analyses[i],local,fps),frame:frameAt(analyses[i],local,fps)};
  }
  /** Index of the active row and the eased transition into it (lyrics: cue starts; instrumental: tracks). */
  function rollState(state){
@@ -301,7 +388,7 @@ export function sceneBase({width,height,tracks,options,images={},analyses=[]},{h
  */
 export function createRoll(){
  let canvas=null;
- return function drawRoll(ctx,{x,y,w,h,rowH,anchor=1,index,ease,count,row,highlight,fade=.16,pinTop=false}){
+ return function drawRoll(ctx,{x,y,w,h,rowH,anchor=1,index,ease,count,row,highlight,bandAlpha=1,fade=.16,pinTop=false}){
   if(!canvas||canvas.width!==Math.ceil(w)||canvas.height!==Math.ceil(h))canvas=layer(w,h);
   const g=canvas.getContext('2d');g.clearRect(0,0,canvas.width,canvas.height);
   let shift=(anchor-Math.max(0,index)+(index>0?1-ease:0))*rowH,band=anchor*rowH,fadeTop=fade,fadeBottom=fade;
@@ -312,7 +399,7 @@ export function createRoll(){
    shift=-scroll*rowH;band=(lerp(index>0?index-1:index,Math.max(0,index),ease)-scroll)*rowH;
    fadeTop=fade*clamp(scroll,0,1);fadeBottom=fade*clamp(last-scroll,0,1);
   }
-  if(highlight&&index>=0)highlight(g,0,band,w,rowH);
+  if(highlight&&index>=0&&bandAlpha>0){g.globalAlpha=bandAlpha;highlight(g,0,band,w,rowH);g.globalAlpha=1;}
   for(let n=Math.max(0,Math.floor(-shift/rowH)-1);n<count;n++){
    const top=shift+n*rowH;if(top>h)break;if(top+rowH<0)continue;
    const emphasis=n===index?(index>0?ease:1):n===index-1?1-ease:0;
@@ -327,9 +414,9 @@ export function lyricLayout(ctx,cues,{size,minSize,weight=600,maxWidth,rowH,line
  return cues.map(cue=>fitText(ctx,cue.text||'',{size,minSize,weight,lineHeight,maxWidth,maxHeight:rowH*.92,spacing,maxLines:2}));
 }
 /** Draws one fitted lyric row with emphasis 0..1 (color, alpha and a slight scale). */
-export function lyricRow(g,block,x,top,w,rowH,emphasis,{align='left',dim=[200,208,222],hot=[255,255,255],dimAlpha=.42,scale=.06}={}){
- const s=1+scale*(emphasis-1),cx=align==='center'?x+w/2:x,cy=top+rowH/2;
- g.save();g.translate(cx,cy);g.scale(s,s);g.globalAlpha=dimAlpha+(1-dimAlpha)*emphasis;
+export function lyricRow(g,block,x,top,w,rowH,emphasis,{align='left',dim=[200,208,222],hot=[255,255,255],dimAlpha=.42,scale=.06,alpha=1}={}){
+ if(alpha<=0)return;const s=1+scale*(emphasis-1),cx=align==='center'?x+w/2:x,cy=top+rowH/2;
+ g.save();g.translate(cx,cy);g.scale(s,s);g.globalAlpha=(dimAlpha+(1-dimAlpha)*emphasis)*alpha;
  setFont(g,block.weight,block.font,block.spacing);g.textAlign=align;g.textBaseline='middle';g.fillStyle=rgba(mix(dim,hot,emphasis));
  const first=-(block.lines.length-1)*block.font*block.lineHeight/2;block.lines.forEach((line,k)=>g.fillText(line,0,first+k*block.font*block.lineHeight));g.restore();
 }

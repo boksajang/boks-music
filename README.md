@@ -63,7 +63,7 @@ ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로
 | 가사 시간 정렬 | Qwen3-ASR-1.7B · Qwen3-ForcedAligner-0.6B + 가사 기반 onset 추정 | 동일 |
 | 앨범아트(로컬) | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (CUDA / Vulkan / CPU) + Z-Image Turbo · FLUX.2 klein 4B GGUF | stable-diffusion.cpp (Metal) |
 | 앨범아트(에이전트) | Codex CLI 이미지 도구 | 동일 |
-| 가사 영상 렌더링 | 템플릿 38종: Canvas 장면(GPU) + WebCodecs 하드웨어 H.264(최대 4K), 별도 설치 없음 · 음악 결합: FFmpeg | 동일 |
+| 가사 영상 렌더링 | 템플릿 39종: Canvas 장면(GPU) + WebCodecs 하드웨어 H.264(최대 4K), 별도 설치 없음 · 음악 결합: FFmpeg | 동일 |
 | YouTube 가져오기 | yt-dlp + FFmpeg | 동일 |
 | AI 작사 · 앨범아트 설명문 | Claude Code CLI / Codex CLI | 동일 |
 
@@ -76,7 +76,7 @@ AI 에이전트는 로컬 CLI의 구독 로그인으로만 실행하며 유료 A
 | `electron/` | 메인 프로세스: 작업 대기열, 엔진 설치·실행, 에이전트 연동, 가사 정렬·영상 제작, 저장소 |
 | `src/` | 렌더러(React + TypeScript): 화면과 컴포넌트, 스타일 |
 | `engines/` | Python 엔진 스크립트(Stem 분리, 가사 정렬)와 모델 카탈로그 |
-| `video-templates/` | 가사·경음악 영상 템플릿 38종의 정보 파일(GPU 장면). 목록은 [video-templates/README.md](video-templates/README.md) |
+| `video-templates/` | 가사·경음악 영상 템플릿 39종의 정보 파일(GPU 장면). 목록은 [video-templates/README.md](video-templates/README.md) |
 | `assets/` | 앱 아이콘 |
 | `scripts/` | 개발 실행(`dev.mjs`), 아이콘 생성(`icons.mjs`) |
 
@@ -85,3 +85,5 @@ AI 에이전트는 로컬 CLI의 구독 로그인으로만 실행하며 유료 A
 이 저장소의 소스 코드는 [MIT 라이선스](LICENSE)로 배포합니다. 앱이 설치·실행하는 엔진, 모델, 런타임과 AI CLI는 이 라이선스에 포함되지 않으며 각 배포처의 라이선스와 이용 조건을 따릅니다.
 
 ACE Music V1 Flash 모델은 [ACE Music](https://acemusic.ai)의 커뮤니티 라이선스를 따릅니다. 앱은 모델 가중치를 포함하거나 배포하지 않으며, ACE Music이 설치된 경우 사이드바에 [ACE Music](https://acemusic.ai) 링크를 표시합니다.
+
+「비 내리는 고속도로」와 「익어가는 들녘」 템플릿의 글꼴(`electron/fonts/`)은 네이버의 나눔손글씨 다행체와 나눔명조이며, [SIL Open Font License 1.1](electron/fonts/OFL.txt)을 따릅니다.

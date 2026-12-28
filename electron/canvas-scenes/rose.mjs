@@ -181,11 +181,11 @@ export default function rose(input){
   const {index,ease}=base.rollState(s),ix=index,end=clamp((s.duration-local-.4)/.8,0,1),gap=LS*.55;
   const cur=blockOf(`${i}:${ix}`),curH=cur.lines.length*cur.font*cur.lineHeight,age=ix>=0?local-cues[ix].start:local-.6;
   const curTop=LY-curH/2,prevY=curTop-gap,nextY=LY+curH/2+gap;
-  drawBlock(ctx,cur,LX,LY,{alpha:end,age,color:ix<0?mix(soft,[255,236,230],.6):[255,240,240]});
+  drawBlock(ctx,cur,LX,LY,{alpha:end*(ix<0?1:s.shown(ix)),age,color:ix<0?mix(soft,[255,236,230],.6):[255,240,240]});
   if(ix>=0){const pb=blockOf(`${i}:${ix-1}`),ph=pb.lines.length*pb.font*pb.lineHeight*.5;
-   const y=lerp(LY,prevY-ph/2,ease),sc=lerp(1,.5,ease);drawBlock(ctx,pb,LX,y,{scale:sc,alpha:lerp(1,.5,ease)*end,color:mix([255,240,240],[214,150,164],ease)});
-   if(ix>0){const qb=blockOf(`${i}:${ix-2}`);if(ease<1)drawBlock(ctx,qb,LX,prevY-ph-qb.font*.5,{scale:.5,alpha:.5*(1-ease)*end,color:[214,150,164]});}}
-  const nx=cues[ix+1];if(nx&&Number.isFinite(nx.start)){const nb=blockOf(`${i}:${ix+1}`),nh=nb.lines.length*nb.font*nb.lineHeight*.5;drawBlock(ctx,nb,LX,nextY+nh/2,{scale:.5,alpha:.42*ease*end,color:[214,150,164]});}
+   const y=lerp(LY,prevY-ph/2,ease),sc=lerp(1,.5,ease);drawBlock(ctx,pb,LX,y,{scale:sc,alpha:lerp(1,.5,ease)*end*s.shown(ix-1),color:mix([255,240,240],[214,150,164],ease)});
+   if(ix>0){const qb=blockOf(`${i}:${ix-2}`);if(ease<1)drawBlock(ctx,qb,LX,prevY-ph-qb.font*.5,{scale:.5,alpha:.5*(1-ease)*end*s.shown(ix-2),color:[214,150,164]});}}
+  const nx=cues[ix+1];if(nx&&Number.isFinite(nx.start)){const nb=blockOf(`${i}:${ix+1}`),nh=nb.lines.length*nb.font*nb.lineHeight*.5;drawBlock(ctx,nb,LX,nextY+nh/2,{scale:.5,alpha:.42*ease*end*s.words,color:[214,150,164]});}
 
   // Song line: number, title and time beneath a fine spectrum ornament.
   {const [sx,sy,sw,sh]=L.spec;if(s.frame)drawSpectrum(ctx,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:mix(soft,[255,220,200],.4),alpha:.55,x:sx,y:sy,width:sw,height:sh});

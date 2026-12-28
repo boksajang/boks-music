@@ -137,7 +137,7 @@ export default function rainwindow(input){
    const items=[];
    for(const n of [index-2,index-1,index]){if(n<0||!Number.isFinite(cues[n]?.start))continue;const start=cues[n].start,nextStart=cues[n+1]?.start,slot=n%2;
     let alpha=1;if(n<index){const since=local-(cues[n+1]?.start??local);alpha=1-easeInOut(since/3.6);if(n===index-2)alpha*=1-clamp((local-cues[index].start)/.3,0,1);}
-    alpha*=show;if(alpha<=.01)continue;const dur=clamp(((nextStart??start+4)-start)*.3,.45,1.2),written=clamp((local-start)/dur,0,1);items.push({n,slot,alpha,written,start});}
+    alpha*=show*s.shown(n);if(alpha<=.01)continue;const dur=clamp(((nextStart??start+4)-start)*.3,.45,1.2),written=clamp((local-start)/dur,0,1);items.push({n,slot,alpha,written,start});}
    for(const it of items){const m=lineMask(`${i}:${it.n}`),y=LY.slots[it.slot]-LH/2-regionY,total=m.lines.reduce((a,l)=>a+l.w,0);
     let budget=it.written*total+(it.written<1?0:LW);tg.save();tg.beginPath();
     m.lines.forEach(l=>{const w=Math.min(l.w+m.font*.2,Math.max(0,budget));budget-=l.w;if(w>0)tg.rect(l.x0-m.font*.1,y+l.y-m.font*.75,w+m.font*.1,m.font*1.5);});

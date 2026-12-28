@@ -159,7 +159,7 @@ export default function loveletter(input){
    const next=cues[n+1]?.start,end=Math.min(cue.start+8,Number.isFinite(cue.end)&&cue.end>cue.start?cue.end:(next??duration),next??Infinity,duration||Infinity);
    const dx=(r()-.5)*PW*.012,tilt=(r()-.5)*.012;let c0=0;
    const segs=block.lines.map((text,k)=>{const w=measure.measureText(text).width,seg={text,x:TX+dx+(k?LS*.3:0),y:ruleY(used+k)-RULE*.2,w,c0,size:block.font,weight:400,tilt,dry:INK,alpha:.9};c0+=w;return seg;});
-   strokes.push({start:cue.start,dur:clamp((end-cue.start)*.8,.45,6),page,total:c0,segs});used+=block.lines.length;
+   strokes.push({cue,start:cue.start,dur:clamp((end-cue.start)*.8,.45,6),page,total:c0,segs});used+=block.lines.length;
   });
   // A new sheet is laid down after the last line of the full one has been written, before the next line starts.
   const turns=[-Infinity];
@@ -188,7 +188,7 @@ export default function loveletter(input){
   const small=Math.max(9,LS*.36);setFont(g,600,small,.14);g.textBaseline='alphabetic';g.fillStyle='rgba(110,78,60,.62)';
   if(page===0){g.textAlign='right';g.fillText(`No. ${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,TX+TW,PH*.135);}
   else{g.textAlign='right';g.fillText(`— ${page+1} —`,TX+TW,PH*.135);}
-  for(const st of data.strokes){if(st.page!==page||st.start>s.local)continue;const shown=clamp((s.local-st.start)/st.dur,0,1)*st.total;for(const seg of st.segs)drawSeg(g,seg,shown-seg.c0,st,s.local);}
+  for(const st of data.strokes){if(st.page!==page||st.start>s.local)continue;const ink=st.cue?s.shown(st.cue):1;if(ink<=0)continue;g.globalAlpha=ink;const shown=clamp((s.local-st.start)/st.dur,0,1)*st.total;for(const seg of st.segs)drawSeg(g,seg,shown-seg.c0,st,s.local);g.globalAlpha=1;}
   const fy=PH*.925;
   if(s.frame)drawSpectrum(g,{kind:base.options.spectrum,bins:s.frame.bins,waveform:s.frame.waveform,color:base.options.color,tint:GOLD,alpha:.9,x:PW*.34,y:fy-PH*.052,width:PW*.32,height:PH*.06});
   setFont(g,600,small,.12);g.textAlign='right';g.fillStyle='rgba(110,78,60,.62)';g.fillText(`${stamp(s.local)} / ${stamp(s.duration)}`,TX+TW,fy);

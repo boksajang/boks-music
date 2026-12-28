@@ -26,8 +26,8 @@ export default function swiss(input){
  function segmentsOf(i){
   if(segments.has(i))return segments.get(i);if(segments.size>4)segments.delete(segments.keys().next().value);
   const track=tracks[i],cues=vocal?(track.cues||[]).map((c,n)=>({...c,n})).filter(c=>Number.isFinite(c.start)):[],list=[{kind:'title',start:0}];
-  cues.forEach((cue,n)=>{const next=cues[n+1]?.start??track.duration,end=Math.min(Number.isFinite(cue.end)&&cue.end>cue.start?cue.end:next,next,cue.start+8);
-   list.push({kind:'line',start:cue.start,text:cue.text||'',n:cue.n,count:cues.length,after:cues[n+1]?.text||''});if(next-end>=6)list.push({kind:'gap',start:end+1.2,after:cues[n+1]?.text||''});});
+  cues.forEach((cue,n)=>{const next=cues[n+1]?.start??track.duration;
+   list.push({kind:'line',start:cue.start,text:cue.text||'',n:cue.n,count:cues.length,after:cues[n+1]?.text||''});if(Number.isFinite(cue.gone)&&next-cue.gone>=2)list.push({kind:'gap',start:cue.gone+.5,after:cues[n+1]?.text||''});});
   segments.set(i,list);return list;
  }
  const blocks=new Map();
@@ -90,7 +90,7 @@ export default function swiss(input){
    const cy=ly+cur.height+u*.012;ctx.fillStyle=rgba(accent);ctx.fillRect(lx,cy,lerp(lw,u*.08,reveal),Math.max(3,u*.007));}
   // Next line, small.
   const after=seg.kind==='title'?(segs[1]?.text||''):seg.after;
-  if(after){text(ctx,'다음',lx,L.next,{size:cap,weight:700,color:rgba(grey),baseline:'top',spacing:.08});text(ctx,after,lx+u*.06,L.next,{size:u*.024,weight:500,color:rgba(ink),baseline:'top',maxWidth:lw-u*.06,alpha:.85});}
+  if(after&&s.words>0){text(ctx,'다음',lx,L.next,{size:cap,weight:700,color:rgba(grey),baseline:'top',spacing:.08,alpha:s.words});text(ctx,after,lx+u*.06,L.next,{size:u*.024,weight:500,color:rgba(ink),baseline:'top',maxWidth:lw-u*.06,alpha:.85*s.words});}
 
   // Playlist column: every title, the playing one bold with an accent square.
   {const [c0,cn,y0,h]=L.list,x=X(c0),w=span(c0,cn),rowH=u*(portrait?.05:.044),rows=Math.max(2,Math.floor((h-u*.04)/rowH)),n=tracks.length;

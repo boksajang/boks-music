@@ -120,9 +120,9 @@ export default function fisheye(input){
    // Out of focus when the song rests: well after a line ended with the next one far away.
    const rest=c>=0&&Number.isFinite(line.next)?clamp((local-line.end-1.6)/.8,0,1)*clamp((line.next-.9)/.6,0,1):c>=0&&!Number.isFinite(line.next)?clamp((local-line.end-2.5)/.8,0,1):0;
    const moving=c>=0&&e<1;
-   if(moving&&prev)place(ctx,prev,cx,cy-(prev.bh/2+cur.bh/2+gap)*e,1-.1*e,1-e,1-e);
-   place(ctx,cur,cx,moving?lerp(below(prev,cur),cy,e):cy,moving?lerp(SC,1,e):1,(c<0?s.enter:1)*lerp(1,.62,rest)*(moving?lerp(.8,1,e):1),c<0?easeOut(local/.9):lerp(moving?e:1,0,rest));
-   if(nx)place(ctx,nx,cx,below(cur,nx),SC,(moving?clamp((e-.55)/.45,0,1):1)*.55*s.exit*(c<0?clamp((local-.6)/.8,0,1):1),0);
+   if(moving&&prev)place(ctx,prev,cx,cy-(prev.bh/2+cur.bh/2+gap)*e,1-.1*e,(1-e)*s.shown(c-1),1-e);
+   place(ctx,cur,cx,moving?lerp(below(prev,cur),cy,e):cy,moving?lerp(SC,1,e):1,(c<0?s.enter:s.shown(c))*lerp(1,.62,rest)*(moving?lerp(.8,1,e):1),c<0?easeOut(local/.9):lerp(moving?e:1,0,rest));
+   if(nx)place(ctx,nx,cx,below(cur,nx),SC,(moving?clamp((e-.55)/.45,0,1):1)*.55*s.exit*s.shown(n1)*(c<0?clamp((local-.6)/.8,0,1):1),0);
   }else{
    // Current title racked into focus at each song, and a quiet 1–n column.
    // The old title drifts up out of focus first; the new one rises and sharpens after it.

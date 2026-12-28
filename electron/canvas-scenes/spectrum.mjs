@@ -44,7 +44,7 @@ export default function spectrum(input){
   glyph(ctx,'prev',W/2-span,L.title+title.font*.6+rise,u*.026,'rgba(255,255,255,.75)');glyph(ctx,'next',W/2+span,L.title+title.font*.6+rise,u*.026,'rgba(255,255,255,.75)');
   text(ctx,`${String(i+1).padStart(2,'0')} / ${String(tracks.length).padStart(2,'0')}`,W/2,L.title+title.height+u*.04+rise,{size:u*.017,weight:500,color:rgba(art.soft,.85),spacing:.12,align:'center',maxWidth:W*.6,alpha:show});
   const {index,ease}=base.rollState(s),top=L.title+title.height+u*.065;
-  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:Math.max(ly,top),w:lw,h:lh,rowH,anchor:0,index,ease,count:items.length,fade:0,row:(g,n,x,y,w,h,e)=>lyricRow(g,items[n],x,y,w,h,Math.max(e,0),{align:'center',dim:[190,196,214],hot:[255,255,255],dimAlpha:.45,scale:.04})});}
+  if(vocal){const items=lyricsOf(i);roll(ctx,{x:lx,y:Math.max(ly,top),w:lw,h:lh,rowH,anchor:0,index,ease,count:items.length,fade:0,row:(g,n,x,y,w,h,e)=>lyricRow(g,items[n],x,y,w,h,Math.max(e,0),{alpha:s.shown(n),align:'center',dim:[190,196,214],hot:[255,255,255],dimAlpha:.45,scale:.04})});}
   else roll(ctx,{x:lx+lw*.1,y:Math.max(ly,top),w:lw*.8,h:lh,rowH,anchor:0,index,ease,count:trackItems.length,fade:0,row:(g,n,x,y,w,h,e)=>trackRow(g,trackItems[n],x,y,w,h,e,{size:u*.028,accent:art.soft,dimAlpha:.45})});
   const [bx,by,bw]=L.bar;progressBar(ctx,bx,by,bw,u*.003,s.progress,{fill:rgba(art.soft),track:'rgba(255,255,255,.15)'});
   text(ctx,stamp(local),bx-u*.02,by+u*.004,{size:u*.015,color:'rgba(255,255,255,.65)',align:'right',baseline:'middle'});text(ctx,stamp(s.duration),bx+bw+u*.02,by+u*.004,{size:u*.015,color:'rgba(255,255,255,.65)',baseline:'middle'});

@@ -139,8 +139,9 @@ export default function sakura(input){
 
   if(vocal){
    const {index}=base.rollState(s),cues=s.track.cues||[],start=index>=0?cues[index].start:.9,exit=clamp((s.duration-local-.2)/.8,0,1);
-   const cur=blockOf(`${i}:${index}`);drawLine(ctx,cur,LX,LY,{land:local-start,seed:`${i}:${index}`,alpha:exit,color:index<0?mix(INK,PINK,.35):INK});
-   if(index>=0){const prev=blockOf(`${i}:${index-1}`);drawLine(ctx,prev,LX,LY,{blow:local-start,seed:`${i}:${index-1}`});}
+   const cur=blockOf(`${i}:${index}`);// In an interlude and after the last line the words blow away like petals.
+   const away=index>=0&&Number.isFinite(cues[index].gone)?local-cues[index].gone:-1;drawLine(ctx,cur,LX,LY,{land:local-start,blow:away,seed:`${i}:${index}`,alpha:exit,color:index<0?mix(INK,PINK,.35):INK});
+   if(index>=0&&s.shown(index-1)>.5){const prev=blockOf(`${i}:${index-1}`);drawLine(ctx,prev,LX,LY,{blow:local-start,seed:`${i}:${index-1}`});}
    if(index<0)text(ctx,`No. ${String(i+1).padStart(2,'0')}`,LX,LY-cur.height/2-LS*.55,{size:u*.022,weight:700,color:rgba(PINK,.85*clamp((local-.7)/.6,0,1)*exit),align:'center',baseline:'middle',spacing:.3});
   }else{
    const [tx,ty,tw]=L.title,align=portrait?'center':'left',title=blockOf(`${i}:-1`),show=easeOut((local-.6)/1.1)*clamp((s.duration-local-.3)/.8,0,1);

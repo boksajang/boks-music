@@ -94,7 +94,7 @@ export default function karaoke(input){
    if(first>=0){const remaining=starts[first]-local,a=clamp((6.5-remaining)/.5,0,1)*fadeOut;
     drawLine(ctx,i,first,first%2,0,a);drawLine(ctx,i,first+1,(first+1)%2,0,a);if(a>0)countdown(ctx,i,first,first%2,remaining);}
   }else{
-   const next=c+1,gapAfter=(starts[next]??s.duration)-endOf(c),long=gapAfter>=9,age=local-starts[c];
+   const next=c+1,gapAfter=(starts[next]??s.duration)-endOf(c),long=Number.isFinite(cues[c].gone),age=local-starts[c];
    // Current line: wiped while sung; after it, in a long interlude it fades out.
    const hold=long?clamp(1-(local-endOf(c)-1)/.5,0,1):1;drawLine(ctx,i,c,c%2,line.progress,hold*fadeOut);
    // Other slot: the line just sung fades, then the next line appears (after a long gap: only near its start).
@@ -104,7 +104,7 @@ export default function karaoke(input){
     else{const remaining=starts[next]-local,a=clamp((5.5-remaining)/.5,0,1)*fadeOut;drawLine(ctx,i,next,next%2,0,a);
      if(remaining<5.5)drawLine(ctx,i,next+1,(next+1)%2,0,a*clamp(1-hold,0,1));if(a>0)countdown(ctx,i,next,next%2,remaining);
      interlude=clamp(Math.min((local-endOf(c)-1.2)/.5,(remaining-6)/.5),0,1);}
-   }else if(long)interlude=clamp((local-endOf(c)-1.2)/.5,0,1)*clamp((s.duration-local-2)/.5,0,1);
+   }
   }
   if(interlude>0){const y=(L.upper+L.lower)/2,pulse=.7+.3*Math.sin(local*3.2);
    ctx.globalAlpha=interlude;setFont(ctx,700,u*.05,.3);ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle=rgba(navy,.9);ctx.lineWidth=u*.009;ctx.strokeText('간 주 중',W/2,y);ctx.fillStyle=rgba(mix(white,color,.3));ctx.fillText('간 주 중',W/2,y);

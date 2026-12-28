@@ -30,7 +30,7 @@ export default function phone(input){
  // ---- App screen pieces.
  const blur=lru(3,i=>blurredCover(base.art(i).image,SW/SH,{blur:.07,dim:.12}));
  const LS=q*(portrait?31:32),LX=q*26,LW=q*334,TOP=q*150,BOT=SH-q*232,ANCHOR=TOP+q*56;
- const lyricsOf=lru(3,i=>{const cues=(tracks[i].cues||[]).filter(c=>Number.isFinite(c.start));let y=0;const items=cues.map(c=>{const b=fitText(measure,c.text||'',{size:LS,minSize:LS*.7,weight:800,lineHeight:1.2,maxWidth:LW,maxHeight:LS*3.7,spacing:-.02,maxLines:3});const top=y;y+=b.height+q*24;return {b,top};});return items;});
+ const lyricsOf=lru(3,i=>{const cues=(tracks[i].cues||[]).filter(c=>Number.isFinite(c.start));let y=0;const items=cues.map(c=>{const b=fitText(measure,c.text||'',{size:LS,minSize:LS*.7,weight:800,lineHeight:1.2,maxWidth:LW,maxHeight:LS*3.7,spacing:-.02,maxLines:3});const top=y;y+=b.height+q*24;return {b,top,cue:c};});return items;});
  const qText=(g,str,x,y,size,weight,color,{align='left',baseline='middle',spacing=0,maxWidth=Infinity}={})=>{setFont(g,weight,size,spacing);g.textAlign=align;g.textBaseline=baseline;g.fillStyle=color;g.fillText(Number.isFinite(maxWidth)?ellipsize(g,str,maxWidth):str,x,y);};
  function statusBar(g){
   qText(g,'9:41',q*52,q*31,q*16,700,'#fff',{align:'center'});
@@ -60,12 +60,14 @@ export default function phone(input){
  function lyricsView(g,s,art){
   const items=lyricsOf(s.i),{index,ease}=base.rollState(s);
   const scroll=index<0?0:lerp(index>0?items[index-1].top:items[index].top,items[index].top,ease);
-  if(index<0||!items.length){// Intro: three breathing dots where the first line will appear.
-   for(let k=0;k<3;k++){const a=.35+.65*Math.max(0,Math.sin(s.t*3-k*.9));g.fillStyle=`rgba(255,255,255,${a})`;g.beginPath();g.arc(LX+q*10+k*q*24,ANCHOR+LS*.6,q*7*(.85+.15*a),0,Math.PI*2);g.fill();}
+  // Intro and interludes: three breathing dots where the next line will appear.
+  const waiting=index<0||!items.length?1:index+1<items.length?1-s.words:0;
+  if(waiting>.01){
+   for(let k=0;k<3;k++){const a=waiting*(.35+.65*Math.max(0,Math.sin(s.t*3-k*.9)));g.fillStyle=`rgba(255,255,255,${a})`;g.beginPath();g.arc(LX+q*10+k*q*24,ANCHOR+LS*.6,q*7*(.85+.15*a),0,Math.PI*2);g.fill();}
   }
   const offset=index<0?LS*1.8:0;
   for(let n=0;n<items.length;n++){const it=items[n],y=ANCHOR+offset+it.top-scroll;if(y>BOT)break;if(y+it.b.height<TOP-q*60)continue;
-   const e=n===index?(index>0?ease:1):n===index-1?1-ease:0,edge=clamp((y-(TOP-q*50))/(q*70),0,1)*clamp((BOT-y-it.b.height*.4)/(q*90),0,1),a=(n<index?.28:.36+.64*e)*edge;if(a<=.01)continue;
+   const e=n===index?(index>0?ease:1):n===index-1?1-ease:0,edge=clamp((y-(TOP-q*50))/(q*70),0,1)*clamp((BOT-y-it.b.height*.4)/(q*90),0,1),a=(n<index?.28:.36+.64*e)*edge*s.shown(it.cue);if(a<=.01)continue;
    const s0=1+.035*e;g.save();g.translate(LX,y);g.scale(s0,s0);setFont(g,it.b.weight,it.b.font,it.b.spacing);g.textAlign='left';g.textBaseline='top';g.fillStyle=`rgba(255,255,255,${a})`;
    it.b.lines.forEach((l,k)=>g.fillText(l,0,k*it.b.font*it.b.lineHeight));g.restore();}
  }

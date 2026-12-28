@@ -292,7 +292,7 @@ export default function cassette(input){
    const cues=s.track.cues||[],{index,ease}=base.rollState(s),line=base.lineState(s),from=Math.max(-1,index-1),cur=Math.max(-1,index);
    for(let n=Math.max(-1,cur-1);n<=Math.min(cues.length-1,cur+2);n++){
     const a=slot(n,from,i,cues.length),b=slot(n,cur,i,cues.length),e=index<0?1:ease;
-    const top=lerp(a.top,b.top,e),scale=lerp(a.scale,b.scale,e),alpha=lerp(a.alpha,b.alpha,e)*fade;
+    const top=lerp(a.top,b.top,e),scale=lerp(a.scale,b.scale,e),alpha=lerp(a.alpha,b.alpha,e)*fade*s.shown(n);
     const wipe=n<0||n<line.index?1:n===line.index?line.progress:0;
     drawStrips(ctx,dymo(i,n),W/2+(n%2?1:-1)*zw*.004,top,scale,alpha,(hash(`${i}r${n}`)%7-3)*.0025,wipe);
    }

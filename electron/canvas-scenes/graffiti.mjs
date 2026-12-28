@@ -211,6 +211,7 @@ export default function graffiti(input){
  const has=(i,n)=>n<0?titleShown(i):layoutOf(i,n).content;
  /** How long a line takes to spray: its sung length, stretched for very short cue timings. */
  function sprayTime(i,n){const cues=cuesOf(i),cue=cues[n],next=cues.slice(n+1).find(c=>Number.isFinite(c.start))?.start,own=Number.isFinite(cue.end)&&cue.end>cue.start?cue.end-cue.start:0,room=(next??cue.start+4)-cue.start;return Math.max(.7,Math.min(Math.max(own,Math.min(3.2,room)*.8),room*.92));}
+ const goneAt=(i,n)=>n>=0&&Number.isFinite(cuesOf(i)[n]?.gone)?cuesOf(i)[n].gone:Infinity,BUFF=.9;
  const rollTime=(i,n)=>{const cues=cuesOf(i),next=cues.slice(n+1).find(c=>Number.isFinite(c.start))?.start;return clamp(((next??cues[n].start+3)-cues[n].start)*.28,.32,.72);};
 
  // Reveal scratch layers (grown on demand).
@@ -351,10 +352,18 @@ export default function graffiti(input){
   const start=cues[c].start,age=local-start,R=rollTime(i,c),rp=age/R;let rollX=Infinity;
   if(has(i,c-1)){
    const b=boundsOf(i,c-1);
-   if(rp<1){rollX=lerp(b.x-u*.05,b.x+b.w+u*.05,easeInOut(rp));
+   if(rp<1&&local<goneAt(i,c-1)){rollX=lerp(b.x-u*.05,b.x+b.w+u*.05,easeInOut(rp));
     ctx.save();ctx.beginPath();ctx.rect(rollX,0,W-rollX,H);ctx.clip();drawPrev(ctx,i,c-1,local);ctx.restore();
     ctx.save();ctx.beginPath();ctx.rect(0,0,rollX,H);ctx.clip();drawPatch(ctx,b,`p${i}:${c-1}`);ctx.restore();props.roller={x:rollX,top:b.y,h:b.h};}
    else drawPatch(ctx,b,`p${i}:${c-1}`);
+  }
+  // Nobody sings for a while: the roller buffs the piece away and the wall stays bare until the next line.
+  const off=(local-goneAt(i,c))/BUFF;
+  if(off>=0&&layoutOf(i,c).content){
+   const b=boundsOf(i,c),x=lerp(b.x-u*.05,b.x+b.w+u*.05,easeInOut(off));
+   if(off<1){ctx.save();ctx.beginPath();ctx.rect(x,0,W-x,H);ctx.clip();drawPrev(ctx,i,c,local);ctx.restore();ctx.save();ctx.beginPath();ctx.rect(0,0,x,H);ctx.clip();drawPatch(ctx,b,`p${i}:${c}`);ctx.restore();props.roller={x,top:b.y,h:b.h};}
+   else drawPatch(ctx,b,`p${i}:${c}`);
+   return props;
   }
   const dur=sprayTime(i,c),rv=clamp(age/dur,0,1);
   ctx.save();if(rollX<Infinity){ctx.beginPath();ctx.rect(0,0,rollX-u*.03,H);ctx.clip();}
@@ -385,7 +394,7 @@ export default function graffiti(input){
   if(zone&&local<RS){
    const x=lerp(zone.x-u*.06,zone.x+zone.w+u*.06,easeInOut(local/RS)),prevDur=Number(tracks[i-1].duration)||0;
    ctx.save();ctx.beginPath();ctx.rect(x,0,W-x,H);ctx.clip();const last=songState(i-1,prevDur),old=coverLayer(i-1,last);if(old)ctx.drawImage(old,0,0);else if(i>1&&songZone(i-2))drawPatch(ctx,songZone(i-2),`z${i-1}`);
-   if(last>=0){if(has(i-1,last-1))drawPatch(ctx,boundsOf(i-1,last-1),`p${i-1}:${last-1}`);drawPrev(ctx,i-1,last,prevDur);}else if(has(i-1,-1))drawPrev(ctx,i-1,-1,prevDur);ctx.restore();
+   if(last>=0){if(has(i-1,last-1))drawPatch(ctx,boundsOf(i-1,last-1),`p${i-1}:${last-1}`);if(prevDur<goneAt(i-1,last)+BUFF)drawPrev(ctx,i-1,last,prevDur);else if(has(i-1,last))drawPatch(ctx,boundsOf(i-1,last),`p${i-1}:${last}`);}else if(has(i-1,-1))drawPrev(ctx,i-1,-1,prevDur);ctx.restore();
    ctx.save();ctx.beginPath();ctx.rect(0,0,x,H);ctx.clip();drawPatch(ctx,zone,`z${i}`);ctx.restore();
    changeRoll={x,top:zone.y,h:zone.h};props={};
   }else props=drawSong(ctx,i,local);

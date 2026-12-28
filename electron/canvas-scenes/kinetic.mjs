@@ -33,7 +33,7 @@ export default function kinetic(input){
   const track=tracks[i],cues=vocal?(track.cues||[]).filter(c=>Number.isFinite(c.start)):[],list=[{kind:'title',start:0,end:cues[0]?.start??track.duration}];
   cues.forEach((cue,n)=>{const next=cues[n+1]?.start??track.duration,end=Math.min(Number.isFinite(cue.end)&&cue.end>cue.start?cue.end:next,next,cue.start+8);
    list.push({kind:'line',start:cue.start,end,text:cue.text||''});
-   if(next-end>=5.5)list.push({kind:'gap',start:end+1.2,end:next});});
+   if(Number.isFinite(cue.gone)&&next-cue.gone>=2)list.push({kind:'gap',start:cue.gone+.5,end:next});});
   segments.set(i,list);return list;
  }
 
