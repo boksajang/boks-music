@@ -6,8 +6,9 @@ import path from 'node:path';
 export const aceCatalog=Object.freeze({
   version:'0.1.2',
   program:{url:'https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/download/v0.1.2/acemusic-windows-amd64.zip',sha256:'94ade24914336d7b724b71d5c79c3fd58ea8a347d3b7f499ef311661af925288',bytes:4157744,executable:'acemusic.exe'},
-  // The model folders the NVIDIA configuration loads (acemusic download picks them for this PC; ~8.7 GB).
-  models:{repository:'ACE-Music/ACE-Music-V1-Flash',revision:'24af681c6be59f85cca8213a898de2e0b854ea04',folders:['dit','decoder'],languageModel:/^lm(-int8|-int4|-fp8)?$/},
+  // The model folders the NVIDIA configuration loads (acemusic download picks them for this PC; ~8.7 GB). Language model:
+  // lm-int8 on most cards, lm-fp8 on 8 GB RTX 40, lm-mxfp8 on 8 GB RTX 50, lm-int4 below that, lm (BF16) unquantized.
+  models:{repository:'ACE-Music/ACE-Music-V1-Flash',revision:'24af681c6be59f85cca8213a898de2e0b854ea04',folders:['dit','decoder'],languageModel:/^lm(-(int8|int4|fp8|mxfp8))?$/},
   link:'https://acemusic.ai',
   // NVIDIA on Windows (vLLM + PyTorch). 10–11 GB cards use the INT8 language model, 8–9 GB cards load one model at a time.
   // requiredDiskGB: ACE Music itself; the shared Stem and lyric parts are counted in install-space.mjs.
