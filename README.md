@@ -65,6 +65,7 @@ ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로
 | 앨범아트(에이전트) | Codex CLI 이미지 도구 | 동일 |
 | 가사 영상 렌더링 | 템플릿 39종: Canvas 장면(GPU) + WebCodecs 하드웨어 H.264(최대 4K), 별도 설치 없음 · 음악 결합: FFmpeg | 동일 |
 | YouTube 가져오기 | yt-dlp + FFmpeg | 동일 |
+| 음악 내보내기 | WAV · MP3 320 kbps(제목·앨범아트 포함) · 둘 다, 여러 곡과 Stem을 한꺼번에 저장 (FFmpeg) | 동일 |
 | AI 작사 · 앨범아트 설명문 | Claude Code CLI / Codex CLI | 동일 |
 
 AI 에이전트는 로컬 CLI의 구독 로그인으로만 실행하며 유료 API를 직접 호출하지 않습니다. 앱은 API 키·클라우드 제공자 환경 변수를 하위 프로세스에 전달하지 않고, API 키로 인증된 CLI는 사용하지 않습니다. CLI 실행 파일은 자동으로 찾으며, 필요하면 `BOKS_CLAUDE_PATH`, `BOKS_CODEX_PATH`에 절대 경로를 지정합니다.

@@ -25,6 +25,7 @@ import {recommendedBundleInstalled} from './recommended-installation.mjs';
 import {inspectInstalledParts} from './install-space.mjs';
 import {mediaResponse} from './media-response.mjs';
 import {exportAlbumArt} from './art-export.mjs';
+import {exportSongs,exportFormat,exportName} from './track-export.mjs';
 import {assertYue2Input} from './yue2-input.mjs';
 import {constants as fsConstants} from 'node:fs';
 import {stemLabel} from './stem-label.mjs';
@@ -91,6 +92,14 @@ app.setAppUserModelId('com.boksajang.boksmusic');
 const ownsInstance=app.requestSingleInstanceLock();
 if(!ownsInstance)app.quit();
 protocol.registerSchemesAsPrivileged([{scheme:'boks-media',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true,corsEnabled:true}}]);
+let songExport=null;
+// nativeImage reads PNG and JPEG only; the window's own decoder reads WEBP.
+async function readImage(file){
+  const image=nativeImage.createFromPath(file);if(!image.isEmpty()||!window||window.isDestroyed())return image;
+  const base64=(await readFile(file)).toString('base64');
+  const png=await window.webContents.executeJavaScript(`(async()=>{const bytes=Uint8Array.from(atob('${base64}'),c=>c.charCodeAt(0)),bitmap=await createImageBitmap(new Blob([bytes])),canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);return canvas.toDataURL('image/png');})().catch(()=>'')`).catch(()=>'');
+  return png?nativeImage.createFromDataURL(png):image;
+}
 let window,store,queue,system,engines=[],codexModels=[],codexError='',quitting=false,installs={},closeReady=false,closePending=false,closeTimer,quitRequested=false,shutdownStarted=false;
 let codexStatus={state:'checking'},codexUsage={state:'checking'},codexRefresh,usageRefresh;
 let claudeStatus={state:'checking'},claudeRefresh,claudeUsageRefresh,claudeUsageError='';
@@ -1459,7 +1468,7 @@ const actions={
     if(picked.canceled||!picked.filePaths?.[0])return {cancelled:true};
     const file=await realpath(picked.filePaths[0]),info=await stat(file);
     if(!info.isFile()||info.size>30*1024*1024)throw new Error('30MB 이하의 이미지 파일을 선택하세요.');
-    const image=nativeImage.createFromPath(file);if(image.isEmpty())throw new Error('읽을 수 있는 이미지 파일(PNG, JPG, WEBP)을 선택하세요.');
+    const image=await readImage(file);if(image.isEmpty())throw new Error('읽을 수 있는 이미지 파일(PNG, JPG, WEBP)을 선택하세요.');
     const {width,height}=image.getSize();
     if(width!==height)return {rejected:true,width,height,name:path.basename(file)};
     const project=store.data.projects.find(row=>row.id===(t.storageProjectId||t.projectId));
@@ -1480,22 +1489,29 @@ const actions={
   exportAlbumArt:async p=>{const t=track(p.id);if(!t.artPath)throw new Error('다운로드할 앨범아트가 없습니다.');
     const result=await dialog.showOpenDialog(window,{title:'앨범아트 저장 폴더 선택',properties:['openDirectory','createDirectory']});
     if(result.canceled||!result.filePaths?.[0])return {cancelled:true};
-    const filePath=await exportAlbumArt(t.artPath,t.title,result.filePaths[0]);return {cancelled:false,filePath};
+    const filePath=await exportAlbumArt(t.artPath,t.title,result.filePaths[0],{toPng:async file=>(await readImage(file)).toPNG()});return {cancelled:false,filePath};
   },
-  exportTrack:async p=>{const t=track(p.id);const result=await dialog.showSaveDialog(window,{title:'음원 내보내기',defaultPath:(t.kind==='stem'?stemLabel(t.audioPath):t.title).replace(/[<>:"/\\|?*]/g,'_')+path.extname(t.audioPath)});if(!result.canceled&&result.filePath){await ensureSpace(path.dirname(result.filePath),(await stat(t.audioPath)).size);await copyFile(t.audioPath,result.filePath);}return !result.canceled;},
-  exportStems:async p=>{
-    const source=track(p.parentId);
-    if(!Array.isArray(p.ids)||!p.ids.length)throw new Error('다운로드할 Stem을 선택하세요.');
-    const rows=[...new Set(p.ids)].map(id=>track(id));
-    if(rows.some(t=>t.kind!=='stem'||t.parentId!==source.id))throw new Error('이 곡의 Stem만 다운로드할 수 있습니다.');
-    const result=await dialog.showOpenDialog(window,{title:'Stem 다운로드 폴더 선택',properties:['openDirectory','createDirectory']});
-    if(result.canceled||!result.filePaths[0])return {cancelled:true};
-    const folder=result.filePaths[0];const sizes=await Promise.all(rows.map(t=>stat(t.audioPath)));await ensureSpace(folder,sizes.reduce((n,s)=>n+s.size,0));
-    const files=[];
-    for(const row of rows){const base=source.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,80)+' - '+stemLabel(row.audioPath);let n=0;
-      while(true){const dest=path.join(folder,base+(n?' ('+n+')':'')+path.extname(row.audioPath));try{await copyFile(row.audioPath,dest,fsConstants.COPYFILE_EXCL);files.push(dest);break;}catch(error){if(error.code!=='EEXIST')throw error;n++;}}
-    }return {files};
+  // Songs or Stems as WAV, MP3 or both. One file asks for its name; several go to a folder.
+  exportTracks:async p=>{
+    if(!Array.isArray(p.ids)||!p.ids.length||p.ids.length>5000)throw new Error('내보낼 음악을 선택하세요.');
+    if(songExport)throw new Error('다른 음악을 내보내고 있습니다. 끝난 뒤 다시 시도하세요.');
+    const format=exportFormat(p.format),rows=[...new Set(p.ids)].map(value=>{
+      const t=track(value),parent=t.kind==='stem'?store.data.tracks.find(row=>row.id===t.parentId):null,title=t.kind==='stem'?`${parent?.title||t.title} - ${stemLabel(t.audioPath)}`:t.title;
+      return {audioPath:t.audioPath,title,duration:t.duration,artPath:parent?.artPath||t.artPath};
+    });
+    const controller=songExport=new AbortController();
+    try{
+      const single=rows.length===1&&format!=='both';let file,directory;
+      if(single){const result=await dialog.showSaveDialog(window,{title:'음악 내보내기',defaultPath:exportName(rows[0].title)+'.'+format,filters:[{name:format.toUpperCase(),extensions:[format]}]});if(result.canceled||!result.filePath)return {dismissed:true,cancelled:true,files:[],failed:[]};file=path.extname(result.filePath).toLowerCase()==='.'+format?result.filePath:`${result.filePath}.${format}`;}
+      else{const result=await dialog.showOpenDialog(window,{title:'음악을 저장할 폴더 선택',properties:['openDirectory','createDirectory']});if(result.canceled||!result.filePaths?.[0])return {dismissed:true,cancelled:true,files:[],failed:[]};directory=result.filePaths[0];}
+      // Choosing the song's own file as the target would replace the library's original.
+      if(file&&store.data.tracks.some(t=>t.audioPath&&path.resolve(t.audioPath).toLowerCase()===path.resolve(file).toLowerCase()))throw new Error('앱이 보관하는 원본 파일에는 저장할 수 없습니다. 다른 이름이나 폴더를 선택하세요.');
+      if(store.data.settings.exportFormat!==format)await store.mutate(data=>{data.settings.exportFormat=format;});
+      const result=await exportSongs({rows,format,file,directory,ffmpegPath:await resolveFfmpeg(),signal:controller.signal,log:message=>log(message,'export'),onProgress:value=>{if(window&&!window.isDestroyed())window.webContents.send('boks:progress',{id:'export',kind:'export',...value});}});
+      notify();return result;
+    }finally{songExport=null;}
   },
+  cancelExport:async()=>{songExport?.abort();},
   revealTrack:async p=>{const t=track(p.id);shell.showItemInFolder(t.audioPath);},
   deleteTrack:async p=>updateTrash(moveToTrash,[p.id]),
   restoreTracks:async p=>withLibraryLock('휴지통 처리 중입니다. 잠시 후 다시 시도하세요.',()=>restoreFromTrash(store,p.ids,p.projectId)),
@@ -1526,6 +1542,8 @@ function trusted(event){return !!window&&!window.isDestroyed()&&event.sender===w
 async function finishQuit(){
   if(shutdownStarted)return;shutdownStarted=true;
   cancelCodexProcesses();cancelClaudeProcesses();
+  // A cancelled export removes its unfinished file from the user's folder.
+  songExport?.abort();for(let i=0;songExport&&i<50;i++)await new Promise(resolve=>setTimeout(resolve,100));
   try{await queue?.shutdown();}catch(error){await log(error);}
   try{await releaseAce({force:true});}catch(error){await log(error);}
   try{await closeCleanSession();}catch(error){await log(error);}
