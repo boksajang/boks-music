@@ -23,7 +23,7 @@ export function installationOptions(system,settings={},platform=process.platform
     else if(!nvidia)reason='현재 Windows CUDA 통합 패키지를 실행하려면 NVIDIA GPU가 필요합니다. 이 PC에 맞는 전체 패키지가 아직 등록되지 않았습니다.';
     else if(system.computeCapability&&Number.parseFloat(system.computeCapability)<7.5)reason='현재 통합 패키지의 CUDA 13은 Turing(Compute Capability 7.5) 이상이 필요합니다. Maxwell/Pascal/Volta용 CUDA 12 실행 구성이 이 앱의 설치 목록에 등록되지 않았습니다. 이 GPU에서 네이티브 실행 자체가 불가능하다는 뜻은 아닙니다.';
     else if(system.driver&&((Number.parseInt(system.driver,10)<580)||(Number.parseInt(system.driver,10)===580&&Number(String(system.driver).split('.')[1]||0)<88)))reason='Native CUDA 13 구성에는 NVIDIA 드라이버 580.88 이상이 필요합니다. 드라이버를 업데이트하세요.';
-    else if(vram<Math.max(model.minVramGB,6))reason=`VRAM ${system.vram||'확인 불가'}: ${model.name}과 필수 구성의 설치 정책상 ${Math.max(model.minVramGB,6)}GB 이상이 필요합니다. 더 작은 모델을 선택하세요.`;
+    else if(vram<Math.max(model.minVramGB,6))reason=`VRAM ${system.vram||'확인 불가'}: ${model.name}과 필수 구성의 설치 정책상 NVIDIA VRAM ${Math.max(model.minVramGB,6)}GB 이상이 필요합니다. 더 작은 모델을 선택하세요.`;
     else if(ram<16)reason=`RAM ${system.ram||'확인 불가'}: 통합 패키지는 RAM 16GB 이상이 필요합니다.`;
     else if(!installed&&!Number.isFinite(disk))reason='저장 공간을 확인하지 못했습니다. 저장 위치를 확인하고 시스템 재검사를 실행하세요.';
     else if(!installed&&disk<model.requiredDiskGB)reason=`저장 공간 ${system.freeSpace}: 모델과 필수 패키지 설치에 여유 ${model.requiredDiskGB}GB가 필요합니다.`;

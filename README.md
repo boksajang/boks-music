@@ -6,10 +6,10 @@
 
 | 항목 | 내용 |
 |---|---|
-| 운영체제 | Windows 10/11 (NVIDIA GPU, CUDA 권장) · macOS Apple Silicon (Metal) |
+| 운영체제 | Windows 10/11 (NVIDIA GPU 필요) · macOS Apple Silicon (Metal) |
 | Node.js | 22.12 이상 |
-| 메모리 | RAM 16GB 이상, 음악 모델 구성에 따라 VRAM 6GB 이상 |
-| 디스크 | 음악 모델 구성에 따라 35~39GB 이상 여유 공간 |
+| 메모리 | RAM 16GB 이상, 음악 모델 구성에 따라 NVIDIA VRAM 6GB 이상 |
+| 디스크 | 음악 엔진 구성에 따라 48~69GB 이상 여유 공간 |
 | AI 에이전트(선택) | 구독 계정으로 로그인한 Claude Code CLI 또는 Codex CLI |
 
 ## 실행
@@ -40,13 +40,13 @@ npm start
 
 ## 음악 모델 구성
 
-| 구성 | VRAM 기준 | 여유 공간 기준 |
+| 구성 | NVIDIA VRAM 기준 | 여유 공간 기준 |
 |---|---:|---:|
-| YuE2 3B · BF16 | 12GB 이상 | 51GB 이상 |
-| YuE2 3B · Q8_0 | 8GB 이상 | 48GB 이상 |
-| YuE2 3B · Q6_K | 7GB 이상 | 47GB 이상 |
-| YuE2 3B · Q5_K_M | 6GB 이상 | 47GB 이상 |
-| ACE Music V1 Flash | 8GB 이상 (NVIDIA, Compute 7.5 이상) | 68GB 이상 |
+| YuE2 3B · BF16 | 12GB 이상 | 52GB 이상 |
+| YuE2 3B · Q8_0 | 8GB 이상 | 49GB 이상 |
+| YuE2 3B · Q6_K | 7GB 이상 | 48GB 이상 |
+| YuE2 3B · Q5_K_M | 6GB 이상 | 48GB 이상 |
+| ACE Music V1 Flash | 8GB 이상 (Compute 7.5 이상) | 69GB 이상 |
 
 ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로 길이 제한). 앱 폴더를 너무 깊은 곳에 두면 설치 화면이 이유와 함께 알려 줍니다.
 
@@ -56,7 +56,7 @@ ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로
 |---|---|---|
 | 음악 생성 · Instrumental | yue2.cpp (CUDA, [YuE2-Studio](https://github.com/timoncool/YuE2-Studio) 배포본) + YuE2 3B GGUF · VAE | [audio.cpp](https://github.com/0xShug0/audio.cpp) (Metal) + YuE2 3B GGUF · VAE |
 | 음악 생성 · Instrumental | [ACE Music](https://acemusic.ai) V1 Flash ([공식 저장소](https://github.com/ACE-Music/ACE-Music-V1-Flash), vLLM + PyTorch CUDA) · 모델은 사용자 PC가 공식 저장소에서 직접 받음 | 미지원 |
-| Cover 분석 | SheetSage2 GGUF (YuE2·ACE Music 공용, yue2.cpp로 실행) | SheetSage2 GGUF |
+| Cover 분석 | SheetSage2 · MERT GGUF (YuE2·ACE Music 공용, yue2.cpp로 실행) | SheetSage2 GGUF |
 | Vocal/Instrumental · 멀티트랙 Stem | BS-RoFormer ([python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator), CUDA) | BS-RoFormer (MPS) |
 | 마스터링 | AI 아티팩트 저감(고역 잡음층·뮤지컬 노이즈·대역 플러터)·보컬 디에싱(분리한 보컬의 치찰음만 3.5–14 kHz 대역별로 줄이고 반주는 원본 유지, 보컬이 없으면 분리 여부를 묻고 BS-RoFormer SW로 분리) → FFmpeg 2-pass loudnorm · 오버샘플링 리미터. 정리 단계는 Stem Python 환경(numpy·scipy)에서 실행 | 동일 |
 | 악보 보기 | YuE2·ACE Music이 곡을 만들기 전에 쓴 ABC 악보(보컬·악기 멜로디, 코드)를 곡 폴더에 저장 · 크로마 DTW로 음원 시간에 맞춤(Stem Python, CPU) · 피아노 롤 · 오선보([abcjs](https://github.com/paulrosen/abcjs)) · ABC/MIDI/PDF 내보내기 | 동일 |

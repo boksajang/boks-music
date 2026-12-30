@@ -11,6 +11,7 @@ import { verifyFile, verifiedModelsFile } from './verified-files.mjs';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { transcriberFiles, nativeCommit } from './native-runtime.mjs';
 
 const developmentCatalog = fileURLToPath(new URL('../engines/native-catalog.json', import.meta.url));
 const catalogPath = existsSync(developmentCatalog) ? developmentCatalog : path.join(process.resourcesPath, 'engines', 'native-catalog.json');
@@ -60,7 +61,8 @@ export async function inspectNative(settings, {platform=process.platform,arch=pr
   const pathsValid=required.every(file=>typeof file==='string'&&path.isAbsolute(file));
   const executableValid=platform==='darwin'?await macExecutable(settings.nativeExecutable,arch):platform==='win32'&&/\.exe$/i.test(settings.nativeExecutable||'');
   const ready = platformValid && pathsValid && executableValid && (await Promise.all(required.map(exists))).every(Boolean);
-  const cover = ready && await exists(settings.transcriberPath);
+  const transcriber = platform==='win32' ? transcriberFiles(settings.transcriberPath).map(row => row.file) : [settings.transcriberPath];
+  const cover = ready && transcriber.length > 0 && (await Promise.all(transcriber.map(exists))).every(Boolean);
   return {
     music: { available: ready, message: ready ? '네이티브 엔진 파일 준비됨; 실제 생성 검증은 별도입니다.' : platform==='darwin'?'현재 Mac 아키텍처의 Mach-O 실행파일과 Backbone/VAE가 필요합니다. Metal/CPU 런타임은 실제 Mac 검증 전입니다.':platform==='win32'?'Windows 네이티브 실행파일, GGML/cuBLAS DLL 및 Backbone/VAE 모델을 확인하세요.':'Windows와 macOS에서만 네이티브 엔진을 지원합니다.' },
     cover: { available: cover, message: cover ? 'SheetSage2 네이티브 분석 준비됨' : 'Cover용 SheetSage2 GGUF 모델이 필요합니다.' },
@@ -86,8 +88,10 @@ export function parseNativeMultipart(buffer, contentType) {
     parts.push({ type, data: buffer.subarray(headerEnd + 4, next) });
     position = next + 2;
   }
-  if (parts.length !== 2 || parts[0].type !== 'application/json' || !['audio/wav','audio/mpeg'].includes(parts[1].type)) throw new Error('단일 곡 엔진 결과 형식이 예상과 다릅니다.');
-  return { replay: JSON.parse(parts[0].data.toString('utf8')), audio: parts[1].data, extension: parts[1].type === 'audio/wav' ? '.wav' : '.mp3' };
+  // yue2.cpp 6 adds the song's acoustic latents as a binary part; the app keeps the replay and the one audio part.
+  const songs = parts.filter(part => ['audio/wav','audio/mpeg'].includes(part.type)), others = parts.slice(1).filter(part => !songs.includes(part));
+  if (parts[0]?.type !== 'application/json' || songs.length !== 1 || others.some(part => part.type !== 'application/octet-stream')) throw new Error('단일 곡 엔진 결과 형식이 예상과 다릅니다.');
+  return { replay: JSON.parse(parts[0].data.toString('utf8')), audio: songs[0].data, extension: songs[0].type === 'audio/wav' ? '.wav' : '.mp3' };
 }
 
 export function inspectNativeWav(buffer) {
@@ -147,11 +151,11 @@ export async function runNative(request, { signal, onProgress = () => {}, log = 
   if (!['generate','cover'].includes(request.operation)) throw new Error('네이티브 음악 엔진이 지원하지 않는 작업입니다.');
   const sourceCatalog = await catalog(), identities = [];
   onProgress({ stage: '네이티브 모델 무결성 확인 중' });
-  for (const filename of [s.backbonePath, s.vaePath, ...(request.operation === 'cover' ? [s.transcriberPath] : [])]) {
-    const item = sourceCatalog.models.find(m => m.filename === path.basename(filename));
+  for (const filename of [s.backbonePath, s.vaePath, ...(request.operation === 'cover' ? transcriberFiles(s.transcriberPath).map(row => row.file) : [])]) {
+    const item = transcriberFiles(s.transcriberPath).find(row => row.file === filename)?.asset || sourceCatalog.models.find(m => m.filename === path.basename(filename));
     if (!item) throw new Error('등록된 고정 revision GGUF 모델을 선택하세요.');
     if (!await verifyFile(filename, item, { cacheFile: verifiedModelsFile(s.modelPath), signal })) throw new Error('모델 크기 또는 SHA-256이 일치하지 않습니다: ' + item.filename);
-    identities.push({ filename:item.filename, sha256:item.sha256, revision:sourceCatalog.modelRevision });
+    identities.push({ filename:item.filename, sha256:item.sha256, revision:/\/resolve\/([a-f0-9]{40})\//.exec(item.url)?.[1] || sourceCatalog.modelRevision });
   }
   const instrumentalAdapter = request.instrumental === true && request.operation === 'generate' ? await ensureInstrumentalLora({modelPath:s.modelPath,signal,onProgress}) : null;
   if(instrumentalAdapter)identities.push(instrumentalAdapter.identity);
@@ -198,9 +202,9 @@ export async function runNative(request, { signal, onProgress = () => {}, log = 
     if (typeof id !== 'string' || !id) throw new Error('엔진 작업 ID가 없습니다.');
     while (true) {
       await pause(500,signal);
-      const {status:state} = await (await http('/job?id='+encodeURIComponent(id))).json();
+      const {status:state,error:reason} = await (await http('/job?id='+encodeURIComponent(id))).json();
       if (state === 'done') return http('/job?id='+encodeURIComponent(id)+'&result=1');
-      if (['failed','cancelled'].includes(state)) throw new Error(state === 'cancelled' ? '작업이 취소되었습니다.' : '네이티브 생성에 실패했습니다. 엔진 로그를 확인하세요.');
+      if (['failed','cancelled'].includes(state)) throw new Error(state === 'cancelled' ? '작업이 취소되었습니다.' : `네이티브 생성에 실패했습니다${typeof reason === 'string' && reason ? ` (${reason.slice(0,200)})` : ''}. 엔진 로그를 확인하세요.`);
       if (state !== 'running') throw new Error('알 수 없는 엔진 작업 상태입니다.');
     }
   };
@@ -249,7 +253,7 @@ export async function runNative(request, { signal, onProgress = () => {}, log = 
     // The score YuE2 wrote before rendering (cot=full): the song's 악보 보기 reads it.
     if (typeof result.replay?.abc === 'string' && /^K:/m.test(result.replay.abc)) await fs.writeFile(path.join(request.outputDir,'score.abc'),result.replay.abc.trim()+'\n','utf8');
     else if (request.scoreAbc && abc === request.scoreAbc) await fs.writeFile(path.join(request.outputDir,'score.abc'),abc.trim()+'\n','utf8');
-    const metadata = {engine:'yue2.cpp',sourceCommit:sourceCatalog.sourceCommit,models:identities,seed:request.seed,replay:result.replay,audioInfo,instrumental:!!request.instrumental,...(request.instrumental&&request.operation==='generate'?{instrumentalMode:instrumentalAdapter?'lora-full':'direct',targetDurationSeconds:request.instrumentalDuration||180}:{}),listeningValidated:false};
+    const metadata = {engine:'yue2.cpp',sourceCommit:await nativeCommit(s.nativeExecutable)||sourceCatalog.sourceCommit,models:identities,seed:request.seed,replay:result.replay,audioInfo,instrumental:!!request.instrumental,...(request.instrumental&&request.operation==='generate'?{instrumentalMode:instrumentalAdapter?'lora-full':'direct',targetDurationSeconds:request.instrumentalDuration||180}:{}),listeningValidated:false};
     await fs.writeFile(path.join(request.outputDir,'native-result.json'),JSON.stringify(metadata,null,2));
     aborted(signal);
     return {audioPath,metadata};

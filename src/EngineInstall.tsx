@@ -22,10 +22,10 @@ function SpaceNote({ disk, free }: { disk?: Row; free?: string }) {
 }
 
 /** 음악 엔진 설치: 1. the user picks the engine, 2. the configuration that fits this PC is offered for that engine. */
-export function EngineInstall({ settings, system, engines, options, installedEngines, recommendation, ace, jobs, draft, setDraft, busy, rescan, autoInstall, install, installAce }: { settings: Row; system?: Row; engines: Row[]; options: Row[]; installedEngines: Row[]; recommendation?: Row; ace?: Row; jobs: Row[]; draft: Row; setDraft: (value: Row) => void; busy: string; rescan: () => void; autoInstall: () => void; install: (id: string) => void; installAce: () => void }) {
+export function EngineInstall({ settings, system, engines, options, installedEngines, recommendation, ace, jobs, draft, setDraft, busy, rescan, autoInstall, install, installAce, nativeUpdate, updateNative }: { nativeUpdate?: Row | null; updateNative: () => void; settings: Row; system?: Row; engines: Row[]; options: Row[]; installedEngines: Row[]; recommendation?: Row; ace?: Row; jobs: Row[]; draft: Row; setDraft: (value: Row) => void; busy: string; rescan: () => void; autoInstall: () => void; install: (id: string) => void; installAce: () => void }) {
   const [picked, setPicked] = useState<MusicEngine | ''>('');
   const [selectedModelId, setSelectedModelId] = useState('');
-  const aceJob = jobs.find(job => job.type === 'aceInstall' && running(job)), yueJob = jobs.find(job => job.type === 'install' && running(job));
+  const aceJob = jobs.find(job => job.type === 'aceInstall' && running(job)), yueJob = jobs.find(job => job.type === 'install' && running(job)), updateJob = jobs.find(job => job.type === 'nativeUpdate' && running(job));
   const used = engineInUse(settings, engines), hasYue2 = yue2Installed(settings, engines);
   // The engine 설정 저장 will put to use (the draft); the cards and 사용할 엔진 below both change it.
   const chosen = engineInUse({ ...settings, engineSelection: draft.engineSelection || settings?.engineSelection }, engines);
@@ -43,7 +43,7 @@ export function EngineInstall({ settings, system, engines, options, installedEng
   const aceRest = !!ace?.ready && !!ace.disk?.checked && ace.disk.requiredGB > 0;
   const jobPill = (job: Row) => job.status === 'running' ? '설치 중' : '설치 대기';
   const choices: { id: MusicEngine; points: string[]; state: string; blocked: boolean }[] = [
-    { id: 'yue2', points: ['보컬곡 · 연주곡, 최대 5분', 'Cover 지원: 가져온 곡을 새 스타일로 다시 만들기', `VRAM 6 GB 이상${hasYue2 ? '' : spaceShort(yueOption?.disk)}`],
+    { id: 'yue2', points: ['보컬곡 · 연주곡, 최대 5분', 'Cover 지원: 가져온 곡을 새 스타일로 다시 만들기', `${window.boks?.platform === 'darwin' ? '' : 'NVIDIA '}VRAM 6 GB 이상${hasYue2 ? '' : spaceShort(yueOption?.disk)}`],
       state: yueJob ? jobPill(yueJob) : hasYue2 ? stateLabel('yue2') : !recommendation ? '확인 중' : recommendation.available ? '설치 가능' : '설치 불가', blocked: !hasYue2 && !!recommendation && !recommendation.available },
     { id: 'ace', points: ['보컬곡 · 연주곡, 최대 8분, 48 kHz 스테레오', 'Cover · 구간 다시 만들기 지원', `NVIDIA VRAM 8 GB 이상 (12 GB 이상 권장)${ace?.ready ? '' : spaceShort(ace?.disk)}`],
       state: aceJob ? jobPill(aceJob) : ace?.installed || ace?.ready ? stateLabel('ace') : !ace ? '확인 중' : ace.supported ? '설치 가능' : '설치 불가', blocked: !!ace && !ace.installed && !ace.supported }
@@ -64,6 +64,7 @@ export function EngineInstall({ settings, system, engines, options, installedEng
     </label>)}</div>
     {used && chosen && chosen !== used && <p className="engine-choice-note" role="status">화면 맨 위의 <strong>설정 저장</strong>을 누르면 {coverMoves ? '음악 생성과 Cover' : '음악 생성'} 엔진이 {ENGINE_NAMES[used]}에서 {ENGINE_NAMES[chosen]}로 바뀝니다.</p>}
     {engine && engine !== chosen && isInstalled(engine) && !(engine === 'ace' ? aceJob : yueJob) && <p className="job-error" role="status">{ENGINE_NAMES[engine]}는 아직 사용할 수 없습니다. {musicEntry(engine)?.reason || '설치 상태를 확인한 뒤 다시 선택하세요.'}</p>}
+    {(nativeUpdate || updateJob) && <div className="engine-update" role="status"><div><strong>실행 엔진 새 버전이 있습니다{nativeUpdate ? ` · ${nativeUpdate.from} → ${nativeUpdate.to}` : ''}</strong><p>{hasYue2 ? 'YuE2 곡 생성과 Cover' : 'ACE Music Cover의 원곡 분석'}에 쓰는 프로그램입니다. {nativeUpdate?.downloadMB ? `Cover 분석 모델을 포함해 약 ${nativeUpdate.downloadMB.toLocaleString("ko-KR")} MB를 내려받으며, ` : ''}음악 모델은 다시 받지 않습니다. 정상 실행을 확인한 뒤에 바뀌고, 그전까지는 지금 버전을 그대로 사용합니다.</p></div><button className="primary" disabled={!!busy || !!updateJob || !!yueJob || !!aceJob} onClick={updateNative}>{updateJob ? updateJob.status === 'running' ? '업데이트 중' : '업데이트 대기' : '업데이트'}</button></div>}
     <h3 className="install-step"><span>2</span>추천 구성 설치</h3>
     {!engine && <div className="engine-choice-empty"><p>위에서 음악 엔진을 고르면 이 PC에 맞는 추천 구성을 보여 드립니다.</p><div className="auto-install-actions">{rescanButton}</div></div>}
     {engine === 'yue2' && <>

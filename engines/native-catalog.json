@@ -30,15 +30,16 @@
     }
   ],
   "runtime": {
-    "url": "https://github.com/timoncool/YuE2-Studio/releases/download/v3.4.0/YuE2-Studio-3.4.0-portable-windows-x64.zip",
-    "bytes": 349102327,
+    "url": "https://github.com/timoncool/YuE2-Studio/releases/download/v6.1.0/YuE2-Studio-6.1.0-portable-windows-x64.zip",
+    "bytes": 690378263,
     "archiveSubdir": "resources/yue2-cpp",
-    "sha256": "3aa7859346605a63f859edf56db8f6d1047588edd9d0c40fe39cb746f0bdfb71",
+    "sha256": "0d110427acf7748452e18c7960da36339a6895ea0cf6fbce1dc35a9683fd5ad8",
     "license": "MIT",
-    "executable": "yue-server.exe"
+    "executable": "yue-server.exe",
+    "version": "6.1.0"
   },
-  "checkedAt": "2026-10-06",
-  "sourceCommit": "1141479c725b803a3649c900fd3e6fcb27f6f595",
+  "checkedAt": "2026-12-30",
+  "sourceCommit": "6b3e926f265d2f5a8773b7d3bd46659ad65c7076",
   "platform": "win32",
   "models": [
     {
@@ -113,5 +114,23 @@
       "sha256": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
       "filename": "YuE2-Vae-F32.gguf"
     }
-  ]
+  ],
+  "transcriber": {
+    "folder": "sheetsage2",
+    "revision": "e630f2b8f6aedf8254c3186438633c1b5eeaf80a",
+    "files": [
+      {
+        "filename": "SheetSage2-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/e630f2b8f6aedf8254c3186438633c1b5eeaf80a/SheetSage2-Q8_0.gguf",
+        "bytes": 105629856,
+        "sha256": "95d8fa8761753b4833782a52b68d5c0afa3bd3cfbc03d3dcbbf8ded0c13f611e"
+      },
+      {
+        "filename": "MERT-v2-FullSong-Q8_0.gguf",
+        "url": "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/e630f2b8f6aedf8254c3186438633c1b5eeaf80a/MERT-v2-FullSong-Q8_0.gguf",
+        "bytes": 902283712,
+        "sha256": "35a6032ec7e8123c02becdefc7bfe10a3adb33faa8a1951dc0af864b4494b8ef"
+      }
+    ]
+  }
 }

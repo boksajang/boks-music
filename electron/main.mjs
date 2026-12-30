@@ -21,6 +21,7 @@ import {createYoutubeImporter,validateYoutubeUrl} from './youtube-import.mjs';
 import {validateInstrumentalDuration} from './instrumental-request.mjs';
 import {moveToTrash,restoreFromTrash,purgeTrash,deleteProject,releaseFile} from './trash.mjs';
 import {registerFinalTrack} from './final-track.mjs';
+import {nativeUpdate,removeOlderNative} from './native-runtime.mjs';
 import {recommendedBundleInstalled} from './recommended-installation.mjs';
 import {inspectInstalledParts} from './install-space.mjs';
 import {mediaResponse} from './media-response.mjs';
@@ -46,7 +47,7 @@ import {abcPrefixAt,systemStarts,mapBar,mergeScores,limit as limitAudio,writeWav
 import {aceInstallOption,installAce} from './ace-installer.mjs';
 import {aceCatalog} from './ace-catalog.mjs';
 import {installationOptions,installationRecommendation} from './compatibility.mjs';
-import {installRuntime,readInstalls} from './installer.mjs';
+import {installRuntime,readInstalls,updateNative} from './installer.mjs';
 import {inspectCodexInstallation,readCodexUsage,listCodexModels,generateLyrics,generateArt,planInstrumentals as planCodexInstrumentals,writeArtPrompt as writeCodexArtPrompt,cancelCodexProcesses,validateCodexSettings} from './codex.mjs';
 import {openClaudeLogin,inspectClaudeInstallation,readClaudeUsage,generateLyrics as generateClaudeLyrics,planInstrumentals as planClaudeInstrumentals,writeArtPrompt as writeClaudeArtPrompt,cancelClaudeProcesses,validateClaudeSettings,claudeModels,agentProviders} from './claude.mjs';
 import {removeBillingCredentials,inspectCodexBilling} from './cli-billing.mjs';
@@ -100,6 +101,7 @@ async function readImage(file){
   const png=await window.webContents.executeJavaScript(`(async()=>{const bytes=Uint8Array.from(atob('${base64}'),c=>c.charCodeAt(0)),bitmap=await createImageBitmap(new Blob([bytes])),canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);return canvas.toDataURL('image/png');})().catch(()=>'')`).catch(()=>'');
   return png?nativeImage.createFromDataURL(png):image;
 }
+const INSTALL_JOBS=['install','imageInstall','aceInstall','nativeUpdate'];
 let window,store,queue,system,engines=[],codexModels=[],codexError='',quitting=false,installs={},closeReady=false,closePending=false,closeTimer,quitRequested=false,shutdownStarted=false;
 let codexStatus={state:'checking'},codexUsage={state:'checking'},codexRefresh,usageRefresh;
 let claudeStatus={state:'checking'},claudeRefresh,claudeUsageRefresh,claudeUsageError='';
@@ -241,7 +243,7 @@ function timingAfterLyrics(t,lyrics,options){const current=t.lyricTiming?.cues?.
 const scoreOf=t=>{for(let row=t,n=0;row&&n<6;row=row.masteringFromId?store.data.tracks.find(x=>x.id===row.masteringFromId):null,n++)if(row.scoreFile)return row.scoreFile;return '';};
 const visibleTrack=t=>({...t,...(scoreOf(t)?{hasScore:true}:{}),...(()=>{const timing=lyricTimingState(t);return timing.state?{lyricState:timing.state,lyricReview:timing.review}:{};})(),...(()=>{if(t.kind==='stem'||!String(t.lyrics||'').trim())return {};const lines=lyricLines(t.lyrics);const support=lines.length?lyricAlignmentSupport({lines,duration:Number(t.duration)}):{supported:true};return support.supported?{}:{lyricAutoReason:support.reason};})(),...(t.kind==='stem'?{stemName:stemLabel(t.audioPath),stemMode:t.metadata?.stemMode||'two'}:{}),...(t.kind==='mastered'&&!t.originKind?{originKind:originKind(t)}:{}),audioUrl:media(t.id),artUrl:t.artPath?media(t.id,'art',t.artPath):undefined});
 const recommendationState=()=>{const result=installationRecommendation(system,policySettings());return {...result,installed:result.optionId===recommendedInstallation.optionId&&recommendedInstallation.installed};};
-const snapshot=()=>({...store.data,host:{platform:process.platform,arch:process.arch},projects:store.data.projects.filter(row=>!row.deletedAt),presets:[...presets,...store.data.customPresets],videos:store.data.videos.map(row=>({...row,videoUrl:'boks-media://video/'+row.id})),tracks:store.data.tracks.filter(t=>!t.trashedAt).map(visibleTrack),trash:store.data.tracks.filter(t=>t.trashedAt).map(visibleTrack),jobs:store.data.jobs.map(({request,...j})=>({...j,projectId:request?.projectId,...(request?.trackId?{trackId:request.trackId}:{}),...(j.type==='retake'?{retake:{mode:request?.mode,startBar:request?.startBar,endBar:request?.endBar??null,targets:request?.targets||[],what:request?.what||''}}:{}),...(request?.playlistId?{playlistId:request.playlistId,trackCount:request.trackIds?.length||0,...(j.type==='video'?{videoOptions:pickVideoOptions(request.options),videoTitle:request.title,videoBrand:request.options?.brand,videoTrackIds:request.trackIds}:{})}:{})})),system,engines,lyricInstallation,videoInstallation,localImage,installOptions:options(),aceInstallation:aceInstallation(),installedEngines:installedEngineChoices(engines),installationRecommendation:recommendationState(),codexModels,codexError,codexStatus,codexUsage,codexAccess:codexBilling.pending?{state:'checking'}:codexBilling,...(relocation?{relocation}:{}),claudeStatus,claudeUsage:claudeUsageView(),claudeModels,agents:agentState()});
+const snapshot=()=>({...store.data,host:{platform:process.platform,arch:process.arch},projects:store.data.projects.filter(row=>!row.deletedAt),presets:[...presets,...store.data.customPresets],videos:store.data.videos.map(row=>({...row,videoUrl:'boks-media://video/'+row.id})),tracks:store.data.tracks.filter(t=>!t.trashedAt).map(visibleTrack),trash:store.data.tracks.filter(t=>t.trashedAt).map(visibleTrack),jobs:store.data.jobs.map(({request,...j})=>({...j,projectId:request?.projectId,...(request?.trackId?{trackId:request.trackId}:{}),...(j.type==='retake'?{retake:{mode:request?.mode,startBar:request?.startBar,endBar:request?.endBar??null,targets:request?.targets||[],what:request?.what||''}}:{}),...(request?.playlistId?{playlistId:request.playlistId,trackCount:request.trackIds?.length||0,...(j.type==='video'?{videoOptions:pickVideoOptions(request.options),videoTitle:request.title,videoBrand:request.options?.brand,videoTrackIds:request.trackIds}:{})}:{})})),system,engines,lyricInstallation,videoInstallation,localImage,installOptions:options(),nativeUpdate:nativeUpdate(store.data.settings),aceInstallation:aceInstallation(),installedEngines:installedEngineChoices(engines),installationRecommendation:recommendationState(),codexModels,codexError,codexStatus,codexUsage,codexAccess:codexBilling.pending?{state:'checking'}:codexBilling,...(relocation?{relocation}:{}),claudeStatus,claudeUsage:claudeUsageView(),claudeModels,agents:agentState()});
 // Codex counts as usable only after its login has been confirmed as a ChatGPT subscription.
 const codexAgentStatus=()=>codexStatus.state!=='installed'?codexStatus:codexBilling.pending?{...codexStatus,state:'checking'}:{...codexStatus,usable:codexBilling.usable,...(codexBilling.message?{message:codexBilling.message}:{})};
 let localImage={families:[],installed:[],engineInstalled:false,recommendedId:null,checked:false};
@@ -700,7 +702,7 @@ async function rerunJob(id){
   }else{
     if(['generate','cover'].includes(job.type)){project(request.projectId);const problem=engineProblem(engines,(job.type==='cover'?'cover':'music'));if(problem)throw new Error(problem);}
     // Installations run one at a time and only while nothing else runs (as when started from the settings).
-    if(['install','imageInstall','aceInstall'].includes(job.type)&&(queue.processing||store.data.jobs.some(item=>['install','imageInstall','aceInstall'].includes(item.type)&&['queued','running'].includes(item.status))))throw new Error('진행 중인 작업이 끝난 후 설치를 다시 실행하세요.');
+    if(INSTALL_JOBS.includes(job.type)&&(queue.processing||store.data.jobs.some(item=>INSTALL_JOBS.includes(item.type)&&['queued','running'].includes(item.status))))throw new Error('진행 중인 작업이 끝난 후 설치를 다시 실행하세요.');
     started=await queue.rerun(job.id);await removeJobFolder(job).catch(error=>log(error));return {jobId:started.id};
   }
   await queue.dismiss(job.id);await removeJobFolder(job).catch(error=>log(error));
@@ -841,6 +843,13 @@ async function runJob(job,signal,onProgress){
     await ensureLyricRuntime({packageRoot:request.settings.modelPath,engineDirectory:path.dirname(runner)},{signal,onProgress,log:message=>log(message,job.id)});
     await store.mutate(d=>{const previous=d.settings.engineSelection;for(const key of ['runtimePlatform','runtimeArch','musicBackend','nativeBackend','nativeExecutable','audioCppModelRoot','backbonePath','vaePath','transcriberPath','stemPython','stemDevice','stemModel','ffmpegPath','engineSelection'])if(result[key])d.settings[key]=result[key];d.settings.installedModelId=request.optionId;keepOptionalMusic(d.settings,previous);});
     clearEngineProbes();await refreshEngines();return result;
+  }
+  if(request.operation==='nativeUpdate'){
+    const result=await updateNative({settings:request.settings,engineDirectory:path.dirname(runner),signal,onProgress,log:message=>log(message,job.id)});
+    // Songs queued during the update carry the older paths; they are made with the new version.
+    await store.mutate(d=>{Object.assign(d.settings,result);for(const row of d.jobs)if(row.status==='queued'&&row.request?.settings?.nativeExecutable)Object.assign(row.request.settings,result);});
+    for(const failure of await removeOlderNative(store.data.settings))await log('이전 실행 엔진 정리 실패: '+failure,job.id);
+    clearEngineProbes();await refreshEngines();return {installed:true};
   }
   if(request.operation==='aceInstall'){
     installedParts=await inspectParts(request.settings);
@@ -1531,8 +1540,14 @@ const actions={
   installAce:async()=>{
     [system,installedParts]=await Promise.all([inspectSystem(store.data.settings.modelPath),inspectParts(store.data.settings)]);const option=aceInstallOption(system,{installed:false,parts:installedParts,modelPath:store.data.settings.modelPath});if(!option.supported)throw new Error(option.reason);
     if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 ACE Music을 설치하세요.');
-    if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&['install','aceInstall','imageInstall'].includes(j.type)))throw new Error('다른 설치가 대기 중이거나 진행 중입니다.');
+    if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&INSTALL_JOBS.includes(j.type)))throw new Error('다른 설치가 대기 중이거나 진행 중입니다.');
     const [job]=await queue.add([{operation:'aceInstall',title:`ACE Music V1 Flash ${aceCatalog.version} 설치`,settings:{...store.data.settings}}]);return {jobId:job.id};
+  },
+  updateNative:async()=>{
+    const update=nativeUpdate(store.data.settings);if(!update)throw new Error('이미 최신 실행 엔진을 사용하고 있습니다.');
+    if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 업데이트하세요.');
+    if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&INSTALL_JOBS.includes(j.type)))throw new Error('다른 설치가 대기 중이거나 진행 중입니다.');
+    const [job]=await queue.add([{operation:'nativeUpdate',title:`실행 엔진 업데이트 · yue2.cpp ${update.to}`,settings:{...store.data.settings}}]);return {jobId:job.id};
   },
   openAceMusic:async()=>{await shell.openExternal(aceCatalog.link);},
   installModel:async p=>{[system,installedParts]=await Promise.all([inspectSystem(store.data.settings.modelPath),inspectParts(store.data.settings)]);const option=installationOptions(system,policySettings()).find(x=>x.id===p.id);if(!option)throw new Error('알 수 없는 설치 옵션입니다.');if(!option.supported)throw new Error(option.reason);if(queue.processing)throw new Error('진행 중인 작업이 끝난 후 모델을 변경하세요.');const receipt=installs[p.id];if(receipt?.status==='installed'&&receipt.result){const ready=await recommendedBundleInstalled({option,receipt,settings:store.data.settings,runner});if(ready&&(await inspectLyricRuntime({packageRoot:store.data.settings.modelPath})).ready){await store.mutate(d=>{const previous=d.settings.engineSelection;Object.assign(d.settings,receipt.result);d.settings.installedModelId=p.id;d.settings.modelPath=enginePackages;keepOptionalMusic(d.settings,previous);});await refreshEngines();return {activated:true};}}if(store.data.jobs.some(j=>['running','queued'].includes(j.status)&&j.type==='install'))throw new Error('모델 설치가 이미 대기 중이거나 진행 중입니다.');return queue.add([{operation:'install',optionId:p.id,title:option.name+' 설치',settings:{...store.data.settings}}]);}

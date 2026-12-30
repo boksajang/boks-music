@@ -4,14 +4,14 @@
 import {spawn} from 'node:child_process';import {createHash} from 'node:crypto';import {readFile,writeFile,mkdir,stat,rename} from 'node:fs/promises';import {statSync} from 'node:fs';import path from 'node:path';
 import {nativeCatalog,modelChoices} from './model-catalog.mjs';
 import {serverPath,unusedPort,killNative} from './native-engine.mjs';
+import {activeNative,nativeLayout} from './native-runtime.mjs';
 import {verifyFile,verifiedModelsFile} from './verified-files.mjs';
 
-const TRANSCRIBER='SheetSage2-Q8_0.gguf',TOKENIZER_SOURCE='YuE2-3B-Q8_0.gguf';
+const TOKENIZER_SOURCE='YuE2-3B-Q8_0.gguf';
 export const coverTokenizer=Object.freeze({filename:'YuE2-tokenizer.gguf',headerBytes:5319205,headerSha256:'034e92531353ce504b76cd5c0a725cb8ce143c4d32a7d520591177556e755c23',bytes:5319232});
 const sizeOf=file=>stat(file).then(info=>info.isFile()?info.size:-1,()=>-1);
 export function coverPaths(modelPath){
-  const server=path.join(modelPath,'runtimes','yue2-cpp-3.4.0'),gguf=path.join(modelPath,'gguf');
-  return {server,gguf,executable:path.join(server,nativeCatalog.runtime.executable),cuda:path.join(server,nativeCatalog.cuda.backendSubdir,'ggml-cuda.dll'),transcriber:path.join(gguf,TRANSCRIBER),tokenizer:path.join(gguf,coverTokenizer.filename)};
+  const native=activeNative(modelPath);return {...native,tokenizer:path.join(native.gguf,coverTokenizer.filename)};
 }
 // The file whose tokenizer the server reads: the stand-in, or an installed YuE2 model.
 async function tokenizerModel(paths){
@@ -21,8 +21,8 @@ async function tokenizerModel(paths){
 }
 /** Whether ACE Music can make covers here: the server, SheetSage2 and a tokenizer are on disk. */
 export async function inspectCoverParts(modelPath){
-  const paths=coverPaths(modelPath),asset=nativeCatalog.models.find(model=>model.filename===TRANSCRIBER);
-  return await sizeOf(paths.executable)>0&&await sizeOf(paths.transcriber)===asset.bytes&&!!await tokenizerModel(paths);
+  const paths=coverPaths(modelPath);
+  return await sizeOf(paths.executable)>0&&(await Promise.all(paths.transcriberFiles.map(async({asset,file})=>await sizeOf(file)===asset.bytes))).every(Boolean)&&!!await tokenizerModel(paths);
 }
 /** Brings the stand-in when no YuE2 model is installed: the first 5 MB of the pinned model, checked, tensors set to none. */
 export async function ensureCoverTokenizer(modelPath,{signal,onProgress=()=>{},fetchImpl=fetch}={}){
@@ -57,8 +57,7 @@ export async function transcribeCover({modelPath,audioPath},{signal,onProgress=(
   const paths=coverPaths(modelPath),model=await inspectCoverParts(modelPath)&&await tokenizerModel(paths);
   if(!model)throw new Error('ACE Music의 Cover 구성이 없습니다. 환경설정의 음악 엔진 설치에서 ACE Music의 나머지 구성을 설치하세요.');
   onProgress({stage:'원곡 멜로디 분석 준비 중'});
-  const asset=nativeCatalog.models.find(row=>row.filename===TRANSCRIBER);
-  if(!await verifyFile(paths.transcriber,asset,{cacheFile:verifiedModelsFile(modelPath),signal}))throw new Error('모델 크기 또는 SHA-256이 일치하지 않습니다: '+asset.filename);
+  for(const {asset,file} of paths.transcriberFiles)if(!await verifyFile(file,asset,{cacheFile:verifiedModelsFile(modelPath),signal}))throw new Error('모델 크기 또는 SHA-256이 일치하지 않습니다: '+asset.filename);
   let failure;
   for(const device of await sizeOf(paths.cuda)>0?['cuda','cpu']:['cpu'])try{
     const abc=await runTranscriber({paths,model,modelPath,audioPath,device},{signal,onProgress,log});
@@ -66,7 +65,23 @@ export async function transcribeCover({modelPath,audioPath},{signal,onProgress=(
   }catch(error){if(signal?.aborted)throw new Error('작업이 취소되었습니다.');failure=error;log(`원곡 분석 실패 (${device}): ${error.message}`);}
   throw failure;
 }
-async function runTranscriber({paths,model,modelPath,audioPath,device},{signal,onProgress,log}){
+// A few seconds of plain tones: enough for both transcriber models to load and run.
+function checkTones(){
+  const rate=24000,seconds=6,data=Buffer.alloc(44+rate*seconds*2),notes=[262,330,392,523,392,330];
+  data.write('RIFF');data.writeUInt32LE(data.length-8,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);
+  data.writeUInt32LE(rate,24);data.writeUInt32LE(rate*2,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(data.length-44,40);
+  for(let i=0;i<rate*seconds;i++)data.writeInt16LE(Math.round(9000*Math.exp(-(i%rate)/rate)*Math.sin(2*Math.PI*notes[Math.floor(i/rate)]*i/rate)),44+i*2);
+  return data;
+}
+/** Starts the current server version and runs its transcriber once, before an update puts it to use. */
+export async function checkCoverServer(modelPath,{cpu=false,signal,log=()=>{}}={}){
+  const native=nativeLayout(modelPath),paths={...native,tokenizer:path.join(native.gguf,coverTokenizer.filename)};
+  await ensureCoverTokenizer(modelPath,{signal});const model=await tokenizerModel(paths);let failure;
+  for(const device of cpu?['cuda','cpu']:['cuda'])try{await runTranscriber({paths,model,modelPath,audio:{data:checkTones(),name:'check.wav'},device},{signal,onProgress(){},log});return;}
+  catch(error){if(signal?.aborted)throw new Error('업데이트가 취소되었습니다.');failure=error;log(`새 실행 엔진 확인 실패 (${device}): ${error.message}`);}
+  throw new Error(`새 실행 엔진이 이 PC에서 정상 실행되지 않아 기존 버전을 그대로 사용합니다. ${failure.message}`);
+}
+async function runTranscriber({paths,model,modelPath,audioPath,audio,device},{signal,onProgress,log}){
   const port=await unusedPort(),origin=`http://127.0.0.1:${port}`,cache=path.join(modelPath,'cache','cuda');await mkdir(cache,{recursive:true});
   const env={...process.env,CUDA_CACHE_PATH:cache,PATH:paths.server+path.delimiter+process.env.PATH,GGML_BACKEND:device==='cuda'?'CUDA0':'CPU'};
   delete env.YUE_CUDA_BACKEND;if(device==='cuda')env.YUE_CUDA_BACKEND=serverPath(paths.server,paths.cuda);
@@ -81,12 +96,13 @@ async function runTranscriber({paths,model,modelPath,audioPath,device},{signal,o
   try{
     for(const deadline=Date.now()+60000;;await wait(300)){alive();if(await fetch(origin+'/health',{signal:AbortSignal.timeout(3000)}).then(response=>response.ok,()=>false))break;if(Date.now()>deadline)throw new Error('원곡 분석 프로그램이 시작되지 않았습니다.');}
     onProgress({stage:`원곡 멜로디 분석 중${device==='cpu'?' · CPU라 1분 이상 걸릴 수 있습니다':''}`});
-    const form=new FormData();form.append('audio',new Blob([await readFile(audioPath)]),'source'+path.extname(audioPath));
+    const form=new FormData();form.append('audio',new Blob([audio?.data||await readFile(audioPath)]),audio?.name||'source'+path.extname(audioPath));
     const {id}=await (await call('/transcribe',{method:'POST',body:form})).json();if(typeof id!=='string'||!id)throw new Error('원곡 분석 작업을 시작하지 못했습니다.');
     for(const deadline=Date.now()+15*60000;;await wait(400)){
-      const {status}=await (await call('/job?id='+encodeURIComponent(id))).json();if(status==='done')break;
-      if(status!=='running')throw new Error('원곡의 멜로디를 분석하지 못했습니다.');if(Date.now()>deadline)throw new Error('원곡 분석이 너무 오래 걸려 중단했습니다.');
+      const {status,error:reason}=await (await call('/job?id='+encodeURIComponent(id))).json();if(status==='done')break;
+      if(status!=='running')throw new Error(`원곡의 멜로디를 분석하지 못했습니다${reason?` (${String(reason).slice(0,200)})`:''}.`);if(Date.now()>deadline)throw new Error('원곡 분석이 너무 오래 걸려 중단했습니다.');
     }
+    if(audio)return ''; // a check: tones need not become a score
     const {abc}=await (await call('/job?id='+encodeURIComponent(id)+'&result=1')).json();
     if(typeof abc!=='string'||!/^K:/m.test(abc))throw new Error('원곡 분석에서 악보를 얻지 못했습니다.');
     return abc.trim()+'\n';

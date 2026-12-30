@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {mkdir,readFile,writeFile,access} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,access,rename} from 'node:fs/promises';
 import path from 'node:path';
 import {ensureSpace} from './store.mjs';
 import {nativeCatalog,modelChoices} from './model-catalog.mjs';
@@ -10,7 +10,8 @@ import {installMacRuntime} from './macos-installer.mjs';
 import {macModelChoices} from './macos-model-catalog.mjs';
 import {receiptMatchesHost,withoutVoiceRuntime} from './runtime-state.mjs';
 import {ensureStemPackage} from './stem-package.mjs';
-import {coverPaths,inspectCoverParts,ensureCoverTokenizer} from './cover-score.mjs';
+import {inspectCoverParts,ensureCoverTokenizer,checkCoverServer} from './cover-score.mjs';
+import {nativeLayout,nativeUpdate} from './native-runtime.mjs';
 
 function powershell(args,{signal,onProgress,log},expectResult=false){
   return new Promise((resolve,reject)=>{
@@ -54,7 +55,7 @@ export async function installStemRuntime({settings,engineDirectory,context}){
 }
 // yue2.cpp's server with its CUDA library: YuE2 itself, and the source analysis of ACE Music covers.
 export async function installNativeServer({modelPath,engineDirectory,context}){
-  const {signal,onProgress}=context,native=path.join(modelPath,'runtimes','yue2-cpp-3.4.0'),downloads=path.join(modelPath,'downloads');
+  const {signal,onProgress}=context,native=nativeLayout(modelPath).server,downloads=path.join(modelPath,'downloads');
   for(const [kind,asset] of [['runtime',nativeCatalog.runtime],['cuda',nativeCatalog.cuda]]){
     const archive=path.join(downloads,`${kind}-${asset.sha256.slice(0,16)}.zip`);
     await downloadVerified(asset,archive,{signal,onProgress:event=>onProgress({...event,stage:`${kind==='runtime'?'Windows Native 런타임':'CUDA 라이브러리'} ${event.downloadedBytes!==undefined?'다운로드':event.progress===100?'다운로드·검증 완료':'무결성 확인 중'}`})});
@@ -63,12 +64,34 @@ export async function installNativeServer({modelPath,engineDirectory,context}){
   }
   return native;
 }
+async function installTranscriber({modelPath,context:{signal,onProgress}}){
+  const layout=nativeLayout(modelPath);for(const {asset,file} of layout.transcriberFiles)await downloadVerified(asset,file,{signal,onProgress});
+  return layout.transcriber;
+}
+/**
+ * Brings the current yue2.cpp beside the version in use and starts it once before anything points to it. The music
+ * models stay as they are. Returns the settings to change (none when YuE2 is not installed: ACE Music covers find it).
+ */
+export async function updateNative({settings,engineDirectory,signal,onProgress=()=>{},log=()=>{}}){
+  const {modelPath}=settings,context={signal,onProgress,log},layout=nativeLayout(modelPath);
+  await ensureSpace(modelPath,(nativeUpdate(settings)?.requiredGB||1)*2**30);
+  await installNativeServer({modelPath,engineDirectory,context});await installTranscriber({modelPath,context});
+  onProgress({stage:'새 실행 엔진 확인 중'});await checkCoverServer(modelPath,{cpu:!settings.nativeExecutable,signal,log});
+  if(signal?.aborted)throw new Error('업데이트가 취소되었습니다.');
+  const changed={nativeExecutable:layout.executable,transcriberPath:layout.transcriber};
+  // Every installed model's receipt names the server too: choosing that model later must not bring the old one back.
+  for(const choice of modelChoices){
+    const file=path.join(modelPath,'runtimes',choice.id,'install-state.json'),receipt=await readFile(file,'utf8').then(JSON.parse).catch(()=>null);
+    if(receipt?.status==='installed'&&receipt.result?.nativeExecutable){Object.assign(receipt.result,changed);await writeFile(file+'.new',JSON.stringify(receipt,null,2));await rename(file+'.new',file);}
+  }
+  return settings.nativeExecutable?changed:{};
+}
 /** What ACE Music needs for covers (no YuE2 model): the server, SheetSage2 and the 5 MB tokenizer. */
 export async function installCoverParts({modelPath,engineDirectory,context}){
   if(await inspectCoverParts(modelPath))return;
-  const {signal,onProgress}=context,paths=coverPaths(modelPath);
+  const {signal,onProgress}=context,paths=nativeLayout(modelPath);
   if(await access(paths.executable).then(()=>false,()=>true)||await access(paths.cuda).then(()=>false,()=>true))await installNativeServer({modelPath,engineDirectory,context});
-  await downloadVerified(nativeCatalog.models.find(model=>model.filename===path.basename(paths.transcriber)),paths.transcriber,{signal,onProgress});
+  await installTranscriber({modelPath,context});
   await ensureCoverTokenizer(modelPath,{signal,onProgress});
   if(!await inspectCoverParts(modelPath))throw new Error('Cover 구성을 설치하지 못했습니다. 다시 시도하세요.');
 }
@@ -85,11 +108,12 @@ export async function installRuntime({option,settings,engineDirectory,signal,onP
   try{
     const native=await installNativeServer({modelPath:settings.modelPath,engineDirectory,context});
     const installed={runtimePlatform:'win32',runtimeArch:'x64',musicBackend:'yue2-cpp',nativeBackend:'cuda',nativeExecutable:path.join(native,nativeCatalog.runtime.executable),engineSelection:{music:'yue2-cpp',cover:'yue2-cpp-transcriber',stems:'bs-roformer'}};
-    for(const [key,filename] of [['backbonePath',choice.backbone],['vaePath','YuE2-Vae-F32.gguf'],['transcriberPath','SheetSage2-Q8_0.gguf']]){
+    for(const [key,filename] of [['backbonePath',choice.backbone],['vaePath','YuE2-Vae-F32.gguf']]){
       const asset=nativeCatalog.models.find(m=>m.filename===filename);if(!asset)throw new Error('모델 배포 정보가 없습니다.');
       const target=path.join(settings.modelPath,'gguf',filename);
       await downloadVerified(asset,target,{signal,onProgress});installed[key]=target;
     }
+    installed.transcriberPath=await installTranscriber({modelPath:settings.modelPath,context});
     Object.assign(installed,await installStemRuntime({settings,engineDirectory,context}));
     const state=await inspectNative(installed);if(!state.music.available||!state.cover.available)throw new Error('Native 런타임 파일 검증에 실패했습니다. 모델 구성을 다시 설치하세요.');
     if(signal?.aborted)throw new Error('설치가 취소되었습니다.');

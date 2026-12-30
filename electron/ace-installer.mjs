@@ -27,7 +27,7 @@ export function aceInstallOption(system={},{installed=false,parts=null,platform=
   const refuse=reason=>({...base,supported:false,reason});
   if(platform!=='win32')return refuse('현재 버전은 Windows NVIDIA GPU에서 설치할 수 있습니다.');
   if(system.gpuVendor!=='NVIDIA')return refuse(`NVIDIA GPU가 필요합니다. (감지된 GPU: ${system.gpu||'없음'})`);
-  if(vramGB<aceCatalog.minimumVramGB-0.3)return refuse(`GPU 메모리(VRAM)가 ${aceCatalog.minimumVramGB} GB 이상 필요합니다. (현재 ${vramGB.toFixed(1)} GB)`);
+  if(vramGB<aceCatalog.minimumVramGB-0.3)return refuse(`NVIDIA VRAM이 ${aceCatalog.minimumVramGB} GB 이상 필요합니다. (현재 ${vramGB.toFixed(1)} GB)`);
   const capability=parseFloat(system.computeCapability||'');
   if(Number.isFinite(capability)&&capability<7.5)return refuse(`GPU 연산 능력(Compute Capability) 7.5 이상이 필요합니다. (현재 ${capability})`);
   const tooLong=modelPath&&acePathProblem(modelPath);if(tooLong)return refuse(tooLong);

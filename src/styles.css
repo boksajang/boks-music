@@ -519,6 +519,7 @@ input.track-order-badge::-webkit-inner-spin-button,input.track-order-badge::-web
 .engine-choice .pill{white-space:nowrap}
 .engine-choice .pill.blocked{color:#ffc1b7;background:#3a2727}
 .engine-choice ul{margin:11px 0 0;padding-left:16px;font-size:12px;line-height:1.75;color:#b4b9c4}
+.engine-update{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:14px 0 0;padding:14px 16px;border:1px solid #3d5f86;border-radius:10px;background:#15263b}.engine-update>div{flex:1 1 340px;min-width:0}.engine-update strong{font-size:13px;color:#dcebff}.engine-update p{margin:5px 0 0;font-size:12px;line-height:1.7;color:#a9bdd6;word-break:keep-all}.engine-update button{flex:none}
 .engine-choice-note{margin:12px 0 0;padding:11px 14px;border:1px solid #6d6240;border-radius:8px;background:#2b2819;font-size:12px;line-height:1.7;color:#ead9a4;word-break:keep-all}
 .engine-choice-empty{padding:18px 20px;border:1px dashed #434b5a;border-radius:9px}
 .engine-choice-empty>p{margin:0;font-size:12px;color:#a7aebb}
