@@ -61,47 +61,53 @@ STEM_NAMES = ("Vocals", "Instrumental", "Drums", "Bass", "Guitar", "Piano", "Oth
 def stems(request, settings, output):
     import torch
     device = selected_device(settings.get('stemDevice', 'mps' if sys.platform == 'darwin' else 'cuda'), torch)
-    from audio_separator.separator import Separator
     mode = request.get("stemMode", "two")
     if mode not in ("two", "multi"):
         raise RuntimeError("알 수 없는 Stem 분리 방식입니다.")
-    stage("Multi-track 분리 모델 준비 중" if mode == "multi" else "Vocal / Instrumental 분리 모델 준비 중")
-    # Lyric analysis only needs the vocal: "singleStem" skips writing the other stems.
+    # Lyric analysis and de-essing only need the vocal: "singleStem" skips the other tracks.
     single = request.get("singleStem")
     if single not in ((None, "Vocals", "Instrumental") if mode == "two" else (None, "Vocals")):
         raise RuntimeError("알 수 없는 Stem 출력 지정입니다.")
-    separator = Separator(output_dir=str(output), output_format="WAV", model_file_dir=str(Path(settings["modelPath"])/"stems"), output_single_stem=single)
-    model = settings.get("stemModel", "model_bs_roformer_ep_317_sdr_12.9755.ckpt")
-    if mode == "multi":
-        from multi_stems import ensure_multi, multi_separator, MODEL
-        model_root = ensure_multi(Path(settings["modelPath"])/"stems", stage)
-        separator = multi_separator(model_root, output_dir=str(output), output_format="WAV", use_soundfile=True, mdxc_params={"batch_size": 1, "segment_size": 256, "override_model_segment_size": True})
-        model = MODEL
-    configure_separator_device(separator, torch, device)
     if device == 'cuda':
         torch.cuda.reset_peak_memory_stats()
-    separator.load_model(model_filename=model)
-    stage("보컬 분리 중" if single == "Vocals" else "보컬 / 악기별 6파트 분리 중" if mode == "multi" else "Vocal / Instrumental 분리 중")
+    silent = []
     try:
-        # Short names keep Windows paths under 260 characters: the default "<source>_(Stem)_<model>"
-        # name overflowed when long source names met deep job folders. "(Stem)" still drives stemLabel.
-        files = separator.separate(request["audioPath"], {name: f"stem_({name})" for name in STEM_NAMES})
+        if mode == "multi":
+            from track_stems import separate, MODEL as model
+            stage("보컬 분리 모델 준비 중" if single else "Multi-track 분리 모델 준비 중")
+            paths, silent = separate(request["audioPath"], output, Path(settings["modelPath"])/"stems", device,
+                lambda label, percent=None: stage(label, **({} if percent is None else {"progress": percent})), check_cancel, vocal_only=bool(single))
+        else:
+            from audio_separator.separator import Separator
+            stage("Vocal / Instrumental 분리 모델 준비 중")
+            separator = Separator(output_dir=str(output), output_format="WAV", model_file_dir=str(Path(settings["modelPath"])/"stems"), output_single_stem=single)
+            model = settings.get("stemModel", "model_bs_roformer_ep_317_sdr_12.9755.ckpt")
+            configure_separator_device(separator, torch, device)
+            separator.load_model(model_filename=model)
+            stage("보컬 분리 중" if single == "Vocals" else "Vocal / Instrumental 분리 중")
+            # Short names keep Windows paths under 260 characters: the default "<source>_(Stem)_<model>"
+            # name overflowed when long source names met deep job folders. "(Stem)" still drives stemLabel.
+            files = separator.separate(request["audioPath"], {name: f"stem_({name})" for name in STEM_NAMES})
+            paths = [str((output/filename).resolve()) for filename in files]
     except torch.cuda.OutOfMemoryError as exc:
-        raise RuntimeError("GPU 메모리가 부족해 선택한 분리 모델을 실행하지 못했습니다. 다른 GPU 작업을 종료하거나 기본 6파트 모델을 선택하세요.") from exc
+        raise RuntimeError("GPU 메모리가 부족해 음원을 분리하지 못했습니다. 다른 GPU 작업을 종료한 뒤 다시 시도하세요.") from exc
     check_cancel()
-    paths = [str((output/filename).resolve()) for filename in files]
-    if mode == "multi" and single and len(paths) == 6:
-        # audio-separator writes every stem of a multi-stem model whatever output_single_stem says: keep the
-        # requested one (the file name carries "(Vocals)") and remove the others.
-        keep = [x for x in paths if f"({single.lower()})" in Path(x).name.lower()]
-        for x in paths:
-            if x not in keep:
-                Path(x).unlink(missing_ok=True)
-        paths = keep
-    if len(paths) != (1 if single else 6 if mode == "multi" else 2) or not all(Path(x).is_file() for x in paths):
+    if (len(paths) < 2 if mode == "multi" and not single else len(paths) != (1 if single else 2)) or not all(Path(x).is_file() for x in paths):
         raise RuntimeError("분리 결과 파일이 완전하지 않습니다.")
-    raw_count = len(paths)
-    emit("result", stems=paths, metadata=dict(engine="audio-separator", model=model, stemMode=mode, rawStemCount=raw_count, peakCudaAllocatedMB=round(torch.cuda.max_memory_allocated()/2**20) if torch.cuda.is_available() else 0, listeningValidated=False))
+    emit("result", stems=[str(Path(x).resolve()) for x in paths], metadata=dict(engine="audio-separator", model=model, stemMode=mode, rawStemCount=len(paths), **({"silentStems": silent} if mode == "multi" and not single else {}), peakCudaAllocatedMB=round(torch.cuda.max_memory_allocated()/2**20) if torch.cuda.is_available() else 0, listeningValidated=False))
+
+
+def stem_notes(request, settings):
+    """The notes of separated stems for MIDI files (stem_midi.py)."""
+    import torch
+    from stem_midi import transcribe
+    device = selected_device(settings.get("stemDevice") or ("cuda" if sys.platform == "win32" else "mps"), torch)
+    try:
+        notes = transcribe([(item["name"], item["path"]) for item in request["stems"]], request["songPath"], Path(settings["modelPath"])/"models"/"stem-midi", device,
+            lambda label, percent=None: stage(label, **({} if percent is None else {"progress": percent})), check_cancel)
+    except torch.cuda.OutOfMemoryError as exc:
+        raise RuntimeError("GPU 메모리가 부족해 미디로 바꾸지 못했습니다. 다른 GPU 작업을 종료한 뒤 다시 시도하세요.") from exc
+    emit("result", notes=notes)
 
 def main():
     parser = argparse.ArgumentParser()
@@ -163,6 +169,8 @@ def main():
             operation = request["operation"]
             if operation == "stems":
                 stems(request, settings, output)
+            elif operation == "stemNotes":
+                stem_notes(request, settings)
             else:
                 raise ValueError("지원하지 않는 작업입니다.")
         return 0

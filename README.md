@@ -57,8 +57,10 @@ ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로
 | 음악 생성 · Instrumental | yue2.cpp (CUDA, [YuE2-Studio](https://github.com/timoncool/YuE2-Studio) 배포본) + YuE2 3B GGUF · VAE | [audio.cpp](https://github.com/0xShug0/audio.cpp) (Metal) + YuE2 3B GGUF · VAE |
 | 음악 생성 · Instrumental | [ACE Music](https://acemusic.ai) V1 Flash ([공식 저장소](https://github.com/ACE-Music/ACE-Music-V1-Flash), vLLM + PyTorch CUDA) · 모델은 사용자 PC가 공식 저장소에서 직접 받음 | 미지원 |
 | Cover 분석 | SheetSage2 · MERT GGUF (YuE2·ACE Music 공용, yue2.cpp로 실행) | SheetSage2 GGUF |
-| Vocal/Instrumental · 멀티트랙 Stem | BS-RoFormer ([python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator), CUDA) | BS-RoFormer (MPS) |
-| 마스터링 | AI 아티팩트 저감(고역 잡음층·뮤지컬 노이즈·대역 플러터)·보컬 디에싱(분리한 보컬의 치찰음만 3.5–14 kHz 대역별로 줄이고 반주는 원본 유지, 보컬이 없으면 분리 여부를 묻고 BS-RoFormer SW로 분리) → FFmpeg 2-pass loudnorm · 오버샘플링 리미터. 정리 단계는 Stem Python 환경(numpy·scipy)에서 실행 | 동일 |
+| Vocal/Instrumental Stem | BS-RoFormer ([python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator), CUDA) | BS-RoFormer (MPS) |
+| 멀티트랙 Stem (최대 12트랙) | [MVSep Mega 53](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) BS-RoFormer · 현악기는 [BS-RoFormer Strings](https://huggingface.co/Jotapemj/bs-roformer-strings) (CUDA) | 동일 (MPS) |
+| Stem → MIDI | [dettato](https://github.com/kobimusic/dettato) (Apache-2.0)의 음표·드럼 모델을 트랙마다 실행(악기 구분 단계는 사용하지 않음). 처음 쓸 때 약 0.1 GB를 내려받음 | 동일 |
+| 마스터링 | AI 아티팩트 저감(고역 잡음층·뮤지컬 노이즈·대역 플러터)·보컬 디에싱(분리한 보컬의 치찰음만 3.5–14 kHz 대역별로 줄이고 반주는 원본 유지, 보컬이 없으면 분리 여부를 묻고 MVSep Mega 53으로 분리) → FFmpeg 2-pass loudnorm · 오버샘플링 리미터. 정리 단계는 Stem Python 환경(numpy·scipy)에서 실행 | 동일 |
 | 악보 보기 | YuE2·ACE Music이 곡을 만들기 전에 쓴 ABC 악보(보컬·악기 멜로디, 코드)를 곡 폴더에 저장 · 크로마 DTW로 음원 시간에 맞춤(Stem Python, CPU) · 피아노 롤 · 오선보([abcjs](https://github.com/paulrosen/abcjs)) · ABC/MIDI/PDF 내보내기 | 동일 |
 | 가사 시간 정렬 | Qwen3-ASR-1.7B · Qwen3-ForcedAligner-0.6B + 가사 기반 onset 추정 | 동일 |
 | 앨범아트(로컬) | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (CUDA / Vulkan / CPU) + Z-Image Turbo · FLUX.2 klein 4B GGUF | stable-diffusion.cpp (Metal) |

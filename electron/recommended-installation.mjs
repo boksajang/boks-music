@@ -2,6 +2,7 @@ import path from 'node:path';
 import {stat} from 'node:fs/promises';
 import {receiptMatchesHost} from './runtime-state.mjs';
 import {engineStates} from './engine.mjs';
+import {TWO_STEM_MODEL} from './stem-models.mjs';
 
 // Inspect the recommended receipt's own bundle, never fill missing engine paths
 // from whichever model the user currently has active.
@@ -14,9 +15,8 @@ export async function recommendedBundleInstalled({option,receipt,settings,runner
   if(platform==='darwin'&&!path.isAbsolute(result.audioCppModelRoot||''))return false;
   const candidate={...result,modelPath:settings.modelPath};
   const files=required.map(key=>result[key]);
-  files.push(path.join(settings.modelPath,'stems',result.stemModel||'model_bs_roformer_ep_317_sdr_12.9755.ckpt'));
-  // The integrated Stem installation includes both two-stem and multi-stem data.
-  files.push(path.join(settings.modelPath,'stems','BS-Rofo-SW-Fixed.ckpt'),path.join(settings.modelPath,'stems','BS-Rofo-SW-Fixed.yaml'));
+  files.push(path.join(settings.modelPath,'stems',result.stemModel||TWO_STEM_MODEL));
+  // The multi-track models are not asked for: an installation from before them stays complete, and its first separation brings them.
   try {
     for(const file of files){const info=await stat(file);if(!info.isFile()||info.size===0)return false;}
     const states=await inspect(candidate,runner);

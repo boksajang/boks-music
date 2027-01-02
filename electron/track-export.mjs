@@ -11,7 +11,7 @@ const MP3_BYTES_PER_SECOND=40000,COVER_BYTES=2*1024*1024;
 export const exportName=value=>String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,100).replace(/[. ]+$/,'')||'노래';
 
 /** Reserves "name.ext", "name (1).ext", … in a folder, so two exports at once never write the same file. */
-async function reserve(directory,name,extension){
+export async function reserve(directory,name,extension){
   for(let n=0;n<10000;n++){const file=path.join(directory,`${name}${n?` (${n})`:''}.${extension}`);try{await (await open(file,'wx')).close();return file;}catch(error){if(error.code!=='EEXIST')throw error;}}
   throw new Error('같은 이름의 파일이 너무 많습니다. 다른 폴더를 선택하세요.');
 }

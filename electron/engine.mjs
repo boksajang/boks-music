@@ -1,3 +1,4 @@
+import {TWO_STEM_MODEL} from './stem-models.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
@@ -53,7 +54,7 @@ export async function engineStates(settings,runner) {
   const exists=async file=>{try{if(!file)return false;await access(file);return true;}catch{return false;}};
   const device=settings.stemDevice||profile.stemDevice;
   const deviceReady=device==='cuda'?!!probe.cuda:device==='mps'?!!probe.mps:device==='cpu'&&!!probe.modules?.torch;
-  const stems=profile.supported&&!!probe.audio_separator&&deviceReady&&await exists(path.join(settings.modelPath,'stems',settings.stemModel||'model_bs_roformer_ep_317_sdr_12.9755.ckpt'));
+  const stems=profile.supported&&!!probe.audio_separator&&deviceReady&&await exists(path.join(settings.modelPath,'stems',settings.stemModel||TWO_STEM_MODEL));
   const ace=enginesForPlatform().some(e=>e.id==='ace-music')?await inspectAce(settings):null,aceCover=ace&&await inspectAceCover(settings,ace);
   const missing=process.platform==='darwin'?'macOS용 모델과 Metal/MPS 실행 구성을 설치하세요.':'음악 엔진을 설치하면 함께 준비됩니다.';
   return [
@@ -83,13 +84,13 @@ export function installedEngineChoices(states){
   return enginesForPlatform().map(entry=>{const state=states.find(e=>e.engineId===entry.id);return {...entry,available:!!state?.available,reason:state?.message||'설치가 필요합니다.'};});
 }
 export async function runEngine(request,{runner,signal,onProgress,log}) {
-  const adapter=selectedEngine(request.settings,request.operation);
+  const adapter=selectedEngine(request.settings,request.operation==='stemNotes'?'stems':request.operation);
   // A resident ACE service holds most of the GPU memory: other GPU work gets it back first.
   if(adapter.adapter!=='ace')await releaseAce();
   if(adapter.adapter==='native')return runNative(request,{signal,onProgress,log});
   if(adapter.adapter==='audio-cpp')return runAudioCpp(request,{signal,onProgress,log});
   if(adapter.adapter==='ace')return runAce(request,{signal,onProgress,log});
-  if(request.operation!=='stems')throw new Error('지원하지 않는 엔진 작업입니다.');
+  if(!['stems','stemNotes'].includes(request.operation))throw new Error('지원하지 않는 엔진 작업입니다.');
   const python=request.settings.stemPython;
   if(!hostProfile().supported||!executableMatchesHost(python)) throw new Error('환경설정에서 음악 엔진을 먼저 설치하세요. Stem 실행 환경이 함께 설치됩니다.');
   // An older installed audio-separator is updated in place once (a failure keeps the installed one).
@@ -111,6 +112,7 @@ export async function runEngine(request,{runner,signal,onProgress,log}) {
       signal.removeEventListener('abort',abort);lines.close();
       if(signal.aborted)return reject(new Error('작업이 취소되었습니다.'));
       if(code!==0||!result||failure)return reject(new Error(failure||'엔진 작업에 실패했습니다. 상세 로그를 확인하세요.',{cause:new Error(stderr)}));
+      if(request.operation==='stemNotes')return result.notes&&typeof result.notes==='object'?resolve(result):reject(new Error('미디 변환 결과가 올바르지 않습니다.'));
       try {
         const files=result.stems;
         if(!Array.isArray(files)||files.length<(request.singleStem?1:2)||files.some(file=>typeof file!=='string'||!path.isAbsolute(file)))throw new Error('엔진 결과 파일 목록이 올바르지 않습니다.');

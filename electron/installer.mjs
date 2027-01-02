@@ -27,7 +27,7 @@ function powershell(args,{signal,onProgress,log},expectResult=false){
     child.on('close',code=>{signal?.removeEventListener('abort',abort);lines.close();if(signal?.aborted)reject(new Error('설치가 취소되었습니다. 검증된 다운로드는 재사용됩니다.'));else if(code||failure||(expectResult&&!result))reject(new Error(failure||'필수 구성 설치에 실패했습니다. 상세 로그에서 원인을 확인하세요.',{cause:new Error(details)}));else resolve(result);});
   });
 }
-// The required Stem runtime (Python + PyTorch + audio-separator and both separation models), shared by every
+// The required Stem runtime (Python + PyTorch + audio-separator and the separation models), shared by every
 // music engine install: reused when its receipt and files are present, otherwise installed.
 export async function installStemRuntime({settings,engineDirectory,context}){
   const {signal,onProgress,log}=context,root=path.join(settings.modelPath,'runtimes'),installed={};
@@ -40,7 +40,7 @@ export async function installStemRuntime({settings,engineDirectory,context}){
         const previous=prior.result;
         const files=[previous.stemPython,previous.ffmpegPath];
         if(!previous.modelDownloaded)throw new Error('Stem model installation receipt missing');
-        files.push(path.join(settings.modelPath,'stems',previous.stemModel),path.join(settings.modelPath,'stems','BS-Rofo-SW-Fixed.ckpt'),path.join(settings.modelPath,'stems','BS-Rofo-SW-Fixed.yaml'));
+        files.push(path.join(settings.modelPath,'stems',previous.stemModel));
         for(const file of files)await access(file);
       }
     }catch{prior=null;}

@@ -42,11 +42,11 @@ def main():
                 separator = Separator(model_file_dir=str(model_root), output_format='WAV', use_soundfile=True)
                 separator.load_model(model_filename=model)
                 del separator
-                from multi_stems import ensure_multi, multi_separator, MODEL
-                ensure_multi(model_root, lambda message: event("progress", stage=message))
-                multi = multi_separator(model_root, output_format="WAV", use_soundfile=True)
-                multi.load_model(model_filename=MODEL)
-                del multi
+                # The multi-track models: downloaded, checked and loaded once.
+                from track_stems import ensure_models, load_network, MEGA, STRINGS
+                ensure_models(model_root, lambda message, percent=None: event('progress', stage=message, **({} if percent is None else {'progress': percent})))
+                for network, head in ((MEGA, 'vocal'), (STRINGS, 'strings')):
+                    load_network(model_root, network, [head], 'cpu')
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
             settings = dict(stemPython=sys.executable, stemDevice={'stems-cuda': 'cuda', 'stems-mps': 'mps'}.get(args.profile, 'cpu'), ffmpegPath=str(ffmpeg), modelPath=str(args.root.resolve()), stemModel=model)

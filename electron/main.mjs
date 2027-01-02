@@ -27,9 +27,11 @@ import {inspectInstalledParts} from './install-space.mjs';
 import {mediaResponse} from './media-response.mjs';
 import {exportAlbumArt} from './art-export.mjs';
 import {exportSongs,exportFormat,exportName} from './track-export.mjs';
+import {exportStemMidi,midiKind,missingMidiBytes,saveNotes,savedNotes} from './stem-midi.mjs';
 import {assertYue2Input} from './yue2-input.mjs';
 import {constants as fsConstants} from 'node:fs';
 import {stemLabel} from './stem-label.mjs';
+import {TRACK_MODEL,missingTrackBytes} from './stem-models.mjs';
 import {createVocalCache} from './vocal-cache.mjs';
 import { app,BrowserWindow,ipcMain,dialog,protocol,shell,clipboard,nativeImage } from 'electron';
 import { mkdir,copyFile,stat,appendFile,realpath,rm,readFile,readdir,writeFile } from 'node:fs/promises';
@@ -61,9 +63,9 @@ import {decodeForClean,runPython} from './mastering-clean.mjs';
 
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let vocalCacheInstance;
-// Lyric analysis separates the vocal with the 6-stem model (BS-RoFormer SW): as accurate as the Vocal/Instrumental
-// model on the 2026-12-14 A/B (four songs, 41 hand-placed starts) and about 2.7 times faster.
-const LYRIC_VOCAL_MODEL='BS-Rofo-SW-Fixed.ckpt';
+// Lyric analysis and de-essing read the vocal of the multi-track model: on five songs (66 hand-placed starts) the
+// lyric starts were as accurate as with the six-track model it replaced, and de-essing came out the same.
+const LYRIC_VOCAL_MODEL=TRACK_MODEL;
 const vocalCache=()=>vocalCacheInstance||=createVocalCache({root:path.join(app.getPath('userData'),'vocal-cache')});
 // AI agents run only through their CLIs on subscription logins. API keys and cloud-provider
 // switches are removed before any child process starts, so no CLI can fall back to metered billing.
@@ -691,6 +693,7 @@ async function rerunJob(id){
   const request=job.request||{};let started;
   if(job.type==='lyricsAlign')started=await actions.alignLyrics({trackId:request.trackId,replace:request.replace===true});
   else if(job.type==='mastering')started=await actions.mastering({trackId:request.trackId,options:request.options});
+  else if(job.type==='stemNotes'){track(request.trackId);started=await queue.add([{...request,settings:{...store.data.settings}}]);}
   else if(job.type==='stems')started=await actions.stems({trackId:request.trackId,stemMode:request.stemMode});
   else if(job.type==='albumArt')started=await actions.albumArt({trackId:request.trackId,...(request.artPrompt?{prompt:request.artPrompt}:{})});
   else if(job.type==='video'){
@@ -746,7 +749,7 @@ async function existingVocalStem(t){
   return null;
 }
 // The separated vocal of exactly this file (same timeline and level), shared by lyric analysis and vocal de-essing:
-// separated once with the SW model and kept in the vocal cache (its key is remembered on the song for deletion).
+// separated once with the 53-instrument model and kept in the vocal cache (its key is remembered on the song for deletion).
 async function separateVocal(t,{settings,dir,signal,onProgress,jobId,label}){
   const key=await vocalCache().key(t.audioPath,LYRIC_VOCAL_MODEL);
   if(!(t.vocalCacheKeys||[]).includes(key))await store.mutate(()=>{t.vocalCacheKeys=[...new Set([...(t.vocalCacheKeys||[]),key])];});
@@ -760,6 +763,42 @@ async function separateVocal(t,{settings,dir,signal,onProgress,jobId,label}){
     if(!inside(await realpath(stemDir),await realpath(file)))throw new Error('분리된 보컬 파일이 작업 폴더 밖에 있습니다.');
     signal.throwIfAborted();return await vocalCache().put(key,file);
   }finally{await rm(stemDir,{recursive:true,force:true}).catch(error=>log(error,jobId));}
+}
+/**
+ * MIDI files of stems: where to save is asked first, then stems without notes are converted by a queued engine job (the
+ * window follows its stage), then the files are written. Cancelling stops the job this call started.
+ */
+async function saveStemMidi(p){
+  if(!Array.isArray(p.ids)||!p.ids.length||p.ids.length>200)throw new Error('미디로 저장할 트랙을 선택하세요.');
+  if(songExport)throw new Error('다른 음악을 내보내고 있습니다. 끝난 뒤 다시 시도하세요.');
+  const stems=[...new Set(p.ids)].map(value=>track(value)),song=store.data.tracks.find(row=>row.id===stems[0].parentId);
+  if(!song||stems.some(row=>row.kind!=='stem'||row.parentId!==song.id||row.stemBatchId!==stems[0].stemBatchId))throw new Error('한 곡에서 분리한 트랙만 미디로 저장할 수 있습니다.');
+  const controller=songExport=new AbortController(),dismissed={dismissed:true,cancelled:true,files:[],failed:[]};
+  const progress=value=>{if(window&&!window.isDestroyed())window.webContents.send('boks:progress',{id:'export',kind:'export',...value});};
+  try{
+    let file,directory;
+    if(p.format==='midi-one'||stems.length===1){
+      const result=await dialog.showSaveDialog(window,{title:'미디 저장',defaultPath:exportName(stems.length===1?`${song.title} - ${stemLabel(stems[0].audioPath)}`:song.title)+'.mid',filters:[{name:'MIDI',extensions:['mid']}]});
+      if(result.canceled||!result.filePath)return dismissed;file=/\.midi?$/i.test(result.filePath)?result.filePath:result.filePath+'.mid';
+    }else{const result=await dialog.showOpenDialog(window,{title:'미디를 저장할 폴더 선택',properties:['openDirectory','createDirectory']});if(result.canceled||!result.filePaths?.[0])return dismissed;directory=result.filePaths[0];}
+    const missing=[];for(const stem of stems)if(!await savedNotes(stem.audioPath))missing.push(stem);
+    if(missing.length){
+      if(!engines.find(e=>e.id==='stems')?.available)throw new Error('미디 변환에 필요한 Stem 실행 환경이 없습니다. 환경설정에서 음악 엔진을 설치하세요.');
+      progress({stage:'미디 변환을 준비하고 있습니다'});
+      const [job]=await queue.add([{operation:'stemNotes',trackId:song.id,stemIds:missing.map(row=>row.id),projectId:song.projectId,...(song.storageProjectId?{storageProjectId:song.storageProjectId}:{}),title:`${song.title} · 미디 변환`,settings:{...store.data.settings}}]);
+      for(;;){
+        if(controller.signal.aborted){await queue.cancel(job.id);return {cancelled:true,files:[],failed:[]};}
+        const current=store.data.jobs.find(item=>item.id===job.id);
+        if(!current||current.status==='cancelled')return {cancelled:true,files:[],failed:[]};
+        if(['failed','interrupted'].includes(current.status))throw new Error(current.error||'미디로 바꾸지 못했습니다.');
+        if(current.status==='completed')break;
+        progress(current.status==='queued'?{stage:'앞의 작업이 끝나면 미디로 바꿉니다'}:{stage:current.stage,progress:current.progress});
+        await new Promise(resolve=>setTimeout(resolve,300));
+      }
+    }
+    progress({stage:'미디 파일을 저장하고 있습니다',progress:100});
+    return {cancelled:false,...await exportStemMidi({title:song.title,stems,file,directory})};
+  }finally{songExport=null;}
 }
 // De-essing works on the vocal of this very file: a Vocal stem the user extracted from it, or the cached separation.
 // (A mastered copy's source has another level, so unlike lyric analysis the source's stems do not serve.)
@@ -881,6 +920,19 @@ async function runJob(job,signal,onProgress){
   // The mastering window's vocal for de-essing, separated in the GPU lane like every other engine job.
   if(request.operation==='masteringVocal'){
     const t=track(request.trackId);await separateVocal(t,{settings:request.settings,dir,signal,onProgress,jobId:job.id,label:'디에싱용 보컬 분리 중'});return {trackId:t.id};
+  }
+  // The notes of separated stems, kept beside each stem: saving MIDI reads them (saveStemMidi).
+  if(request.operation==='stemNotes'){
+    const song=track(request.trackId),stems=(request.stemIds||[]).map(value=>store.data.tracks.find(row=>row.id===value&&row.kind==='stem'&&!row.trashedAt)).filter(Boolean);
+    try{
+      const wanted=[];for(const stem of stems)if(!await savedNotes(stem.audioPath))wanted.push(stem);
+      if(wanted.length){
+        const result=await runEngine({operation:'stemNotes',songPath:song.audioPath,stems:wanted.map(stem=>({name:stemLabel(stem.audioPath),path:stem.audioPath})),outputDir:dir,settings:request.settings},{runner,signal,onProgress,log:message=>log(message,job.id)});
+        if(signal.aborted)throw new Error('작업이 취소되었습니다.');
+        for(const stem of wanted)await saveNotes(stem.audioPath,result.notes[stemLabel(stem.audioPath)]);
+      }
+      return {trackId:song.id};
+    }finally{await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{});}
   }
   if(request.operation==='mastering'){
     const source=track(request.trackId);let row,committed=false;
@@ -1400,6 +1452,7 @@ const actions={
   },
   refreshClaude,
   claudeLogin:async()=>{if(claudeStatus.state!=='installed')throw new Error('Claude Code를 찾을 수 없습니다. 설치 상태를 다시 확인하세요.');return openClaudeLogin();},
+  stemDownload:async()=>({bytes:await missingTrackBytes(store.data.settings.modelPath),midiBytes:await missingMidiBytes(store.data.settings.modelPath)}),
   stems:async p=>{const mode=p.stemMode||'two';if(!['two','multi'].includes(mode))throw new Error('알 수 없는 Stem 분리 방식입니다.');const t=track(p.trackId);if(!engines.find(e=>e.id==='stems')?.available)throw new Error('Stem 엔진 Python 환경을 먼저 설치하세요.');return queue.add([{operation:'stems',stemMode:mode,trackId:t.id,projectId:t.projectId,...(t.storageProjectId?{storageProjectId:t.storageProjectId}:{}),audioPath:t.audioPath,title:t.title+' · Stems',settings:{...store.data.settings}}]);},
   // Mastering window: the song's spectrum with what AI artifact reduction and de-essing take away, and A/B previews.
   // Which songs have no vocal for de-essing yet (the window asks before separating one).
@@ -1502,6 +1555,7 @@ const actions={
   },
   // Songs or Stems as WAV, MP3 or both. One file asks for its name; several go to a folder.
   exportTracks:async p=>{
+    if(midiKind(p.format))return saveStemMidi(p);
     if(!Array.isArray(p.ids)||!p.ids.length||p.ids.length>5000)throw new Error('내보낼 음악을 선택하세요.');
     if(songExport)throw new Error('다른 음악을 내보내고 있습니다. 끝난 뒤 다시 시도하세요.');
     const format=exportFormat(p.format),rows=[...new Set(p.ids)].map(value=>{

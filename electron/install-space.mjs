@@ -6,11 +6,12 @@ import {macosCatalog,macModelChoices} from './macos-model-catalog.mjs';
 import {aceCatalog,aceRoots} from './ace-catalog.mjs';
 import {readAceReceipt} from './ace-engine.mjs';
 import {inspectCoverParts} from './cover-score.mjs';
+import {TWO_STEM_MODEL} from './stem-models.mjs';
 import {activeNative,NATIVE_VERSION} from './native-runtime.mjs';
 
-// GB while installing (measured sizes rounded up: Stem 18.6, lyric runtime 14.7 and models 5.5, yue2.cpp with its
+// GB while installing (measured sizes rounded up: Stem 19.6, lyric runtime 14.7 and models 5.5, yue2.cpp with its
 // archives, SheetSage2 and MERT 3.2 (covers of both engines), VAE 0.5, ACE Music 5.9 plus its package downloads, and models 8.6).
-export const PART_GB=Object.freeze({cover:4,vae:1,stems:19,lyricRuntime:15,lyricModels:6,aceRuntime:aceCatalog.requiredDiskGB-10,aceModels:10});
+export const PART_GB=Object.freeze({cover:4,vae:1,stems:20,lyricRuntime:15,lyricModels:6,aceRuntime:aceCatalog.requiredDiskGB-10,aceModels:10});
 const size=async file=>{try{const info=await stat(file);return info.isFile()?info.size:0;}catch{return 0;}};
 const every=async files=>(await Promise.all(files.map(size))).every(bytes=>bytes>0);
 
@@ -27,7 +28,7 @@ export async function inspectInstalledParts(settings,{lyric,platform=process.pla
     for(const choice of macModelChoices){const asset=macosCatalog.models.find(model=>model.filename===choice.backbone);if(await size(path.join(gguf,'audio-cpp',choice.id,choice.backbone))===asset.bytes)models.push(choice.id);}
     cover=vae=(await readdir(path.join(root,'runtimes',`${platform}-${arch}`)).catch(()=>[])).includes('audio-cpp-'+macosCatalog.runtime.version)&&models.length>0;
   }
-  const stems=!!settings.stemPython&&await every([settings.stemPython,...['model_bs_roformer_ep_317_sdr_12.9755.ckpt','BS-Rofo-SW-Fixed.ckpt','BS-Rofo-SW-Fixed.yaml'].map(name=>path.join(root,'stems',name))]);
+  const stems=!!settings.stemPython&&await every([settings.stemPython,path.join(root,'stems',TWO_STEM_MODEL)]);
   const ace=aceRoots(root),aceReady=(await readAceReceipt(root))?.status==='installed',folders=await readdir(ace.models).catch(()=>[]);
   return {models,cover,native,vae,stems,lyricRuntime:!!lyric?.runtimeReady,lyricModels:!!lyric?.models?.length&&lyric.models.every(model=>model.installed),
     aceRuntime:aceReady&&await size(ace.python)>0&&await size(ace.executable)>0,
