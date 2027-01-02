@@ -28,6 +28,16 @@ export function regionSections(bars: number[], sections: Section[], duration: nu
   const { from, to } = regionTimes(bars, duration, r);
   return sections.filter((s, i) => s.start < to - 1e-6 && (sections[i + 1]?.start ?? duration) > from + 1e-6).map(s => s.name.toUpperCase());
 }
+type Form = { bars: number[]; sections: Section[] };
+/** The bar of `to` that stands where bar `b` of `from` does. A version keeps its original's sections in order, while a
+ *  new melody may take more or fewer bars: bars are matched section by section. */
+export function matchBar(from: Form, to: Form, b: number) {
+  const a = [...from.sections.map(s => barAt(from.bars, s.start)), from.bars.length], c = [...to.sections.map(s => barAt(to.bars, s.start)), to.bars.length];
+  if (a.length !== c.length) return Math.min(b, to.bars.length);
+  let i = 0; while (i + 1 < a.length && a[i + 1] <= b) i++;
+  if (i === a.length - 1) return c[i];
+  return b < a[0] ? Math.min(b, c[0]) : Math.min(c[i] + b - a[i], c[i + 1]);
+}
 const tone = (name: string) => /chorus|hook|refrain|drop/i.test(name) ? 'chorus' : /bridge|solo|break|interlude/i.test(name) ? 'bridge' : /intro|outro|end/i.test(name) ? 'edge' : 'verse';
 
 export function ScoreRegion({ bars, sections, duration, now, region, onRegion, onSeek, disabled, also = [] }: Props) {

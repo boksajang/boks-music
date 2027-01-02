@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import abcjs from 'abcjs';
 import { PianoPlayer, type PianoNote } from './pianoSynth';
-import { ScoreRegion, regionTimes, regionSections, type Region } from './ScoreRegion';
+import { matchBar, ScoreRegion, regionTimes, regionSections, type Region } from './ScoreRegion';
 
 // 악보 보기: the score YuE2 or ACE Music wrote before rendering the song (Vocal Melody, Ins Melody, chords), aligned
 // to the audio in the main process. The engines write no accompaniment, so the main process adds 코드 반주 — a piano
@@ -73,6 +73,7 @@ const rand = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453
 
 export function ScoreViewer({ track, artwork, icon, call, audio, active, playing, toggle, notify, onClose, origin, onQueued, discard, versions, making, done, dismissDone, openVersion, begin }: Props) {
   const [score, setScore] = useState<Score | null>(null);
+  const ready = !!score;
   const [error, setError] = useState('');
   const [view, setView] = useState<View>('roll');
   const [span, setSpan] = useState(12);
@@ -129,8 +130,17 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     callRef.current('trackScore', { trackId: track.id }).then(result => { if (alive) setScore(result); }, err => { if (alive) setError(err?.message || '악보를 불러오지 못했습니다.'); });
     return () => { alive = false; };
   }, [track.id]);
+  // While 원곡 is heard, its own score is the one on screen (`seen`): a new melody would not match what sounds. The
+  // passage and 다시 만들기 stay this version's.
+  const [originScore, setOriginScore] = useState<Score | null>(null);
+  useEffect(() => {
+    if (!origin?.id || !ready) return; let alive = true;
+    callRef.current('trackScore', { trackId: origin.id }).then(result => { if (alive) setOriginScore(result); }, () => {});
+    return () => { alive = false; setOriginScore(null); };
+  }, [origin?.id, ready]);
+  const onOrigin = source === 'origin' && !!originScore && !!origin, seen = onOrigin ? originScore : score, seenTrack = onOrigin ? origin : track;
 
-  const duration = score?.parsed.duration ? Math.max(score.parsed.duration, Number(track.duration) || 0) : Number(track.duration) || 0;
+  const duration = seen?.parsed.duration ? Math.max(seen.parsed.duration, Number(seenTrack.duration) || 0) : Number(seenTrack.duration) || 0;
   // The clock every view reads: the piano when it is the source, otherwise the main player (0 when it holds another song).
   const isActive = useCallback(() => mode.current !== 'song' || live.current.active, []);
   const isPlaying = useCallback(() => (mode.current === 'piano' ? !!pianoRef.current?.playing : mode.current === 'origin' ? !!originRef.current && !originRef.current.paused : live.current.active && live.current.playing), []);
@@ -185,19 +195,24 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
   const bars = score?.parsed.bars ?? [];
   const shown: Region | null = region ? (tail ? { start: region.start, end: bars.length } : region) : null;
   const scoreStart = shown && score?.retake?.starts?.length ? [...score.retake.starts].reverse().find(b => b <= shown.start) ?? 0 : shown?.start ?? 0;
-  useEffect(() => { regionRef.current = shown && score ? regionTimes(bars, score.parsed.duration, shown) : null; });
+  // The passage and the map in the bars of the score on screen.
+  const seenBars = seen?.parsed.bars ?? [];
+  const toSeen = (x: Region): Region => (onOrigin && score ? { ...x, start: matchBar(score.parsed, seen!.parsed, x.start), end: matchBar(score.parsed, seen!.parsed, x.end) } : x);
+  const fromSeen = (x: Region): Region => { if (!onOrigin || !score) return x; const start = matchBar(seen!.parsed, score.parsed, x.start); return { start, end: Math.max(start + 1, matchBar(seen!.parsed, score.parsed, x.end)) }; };
+  useEffect(() => { regionRef.current = shown && seen ? regionTimes(seenBars, seen.parsed.duration, toSeen(shown)) : null; });
 
   const range = useMemo(() => {
-    const pitches = score?.parsed.voices.flatMap(v => v.notes.map(n => n.pitch)) || [];
+    // Both scores in one range, so switching to 원곡 and back never moves the rows.
+    const pitches = [score, originScore].flatMap(x => x?.parsed.voices.flatMap(v => v.notes.map(n => n.pitch)) || []);
     if (!pitches.length) return { lo: 55, hi: 79 };
     let lo = Math.min(...pitches) - 2, hi = Math.max(...pitches) + 2;
     while (hi - lo < 24) { lo--; hi++; }
     return { lo, hi };
-  }, [score]);
+  }, [score, originScore]);
 
   // ---- Piano roll -------------------------------------------------------------------------------------------
   const drawRoll = useCallback((t: number, frameMs: number, t0: number) => {
-    const el = canvas.current, box = rollBox.current; if (!el || !box || !score) return;
+    const el = canvas.current, box = rollBox.current; if (!el || !box || !seen) return;
     const dpr = window.devicePixelRatio || 1, w = box.clientWidth, h = box.clientHeight;
     if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) { el.width = Math.round(w * dpr); el.height = Math.round(h * dpr); }
     const g = el.getContext('2d'); if (!g) return;
@@ -213,9 +228,9 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
       if (p % 12 === 0) { g.fillStyle = '#26304d'; g.fillRect(KB, yOf(p) + rowH - 0.5, pw, 1); }
     }
     // bars and beats
-    const bars = score.parsed.bars, beatsPerBar = Number(score.parsed.meter.split('/')[0]) || 4;
+    const bars = seen.parsed.bars, beatsPerBar = Number(seen.parsed.meter.split('/')[0]) || 4;
     for (let k = 0; k < bars.length; k++) {
-      const b = bars[k], next = bars[k + 1] ?? score.parsed.duration;
+      const b = bars[k], next = bars[k + 1] ?? seen.parsed.duration;
       if (next < t0 || b > t0 + span) continue;
       const x = px(b); g.fillStyle = '#2c3658'; g.fillRect(x, top, 1, bottom - top);
       g.fillStyle = '#18203a'; for (let q = 1; q < beatsPerBar; q++) g.fillRect(px(b + (next - b) * q / beatsPerBar), top, 1, bottom - top);
@@ -230,10 +245,10 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     }
     // sections on the header
     g.font = '600 10.5px Pretendard, "Malgun Gothic", sans-serif';
-    for (const s of score.parsed.sections) { const x = px(s.start); if (x < KB - 120 || x > w) continue; const label = s.name.toUpperCase(), lx = Math.max(KB, x); g.fillStyle = '#090c16'; g.fillRect(lx, 1, g.measureText(label).width + 12, HEAD - 2); g.fillStyle = '#ffcf8a'; g.fillRect(lx, 4, 2, 14); g.fillText(label, lx + 6, 15); }
+    for (const s of seen.parsed.sections) { const x = px(s.start); if (x < KB - 120 || x > w) continue; const label = s.name.toUpperCase(), lx = Math.max(KB, x); g.fillStyle = '#090c16'; g.fillRect(lx, 1, g.measureText(label).width + 12, HEAD - 2); g.fillStyle = '#ffcf8a'; g.fillRect(lx, 4, 2, 14); g.fillText(label, lx + 6, 15); }
     // notes
     const lit = new Map<number, string>();
-    for (const voice of layered(score.parsed.voices)) {
+    for (const voice of layered(seen.parsed.voices)) {
       const kind = kindOf(voice); if (hidden[kind]) continue; const c = COLORS[kind], soft = kind === 'acc';
       for (const n of voice.notes) {
         if (n.end < t0 || n.start > t0 + span) continue;
@@ -251,7 +266,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     // chord lane
     g.fillStyle = '#0e1220'; g.fillRect(KB, bottom, pw, CHORD); g.fillStyle = '#232b45'; g.fillRect(KB, bottom, pw, 1);
     g.font = '600 11px Pretendard, "Malgun Gothic", sans-serif';
-    for (const c of score.parsed.chords) {
+    for (const c of seen.parsed.chords) {
       if (c.end < t0 || c.start > t0 + span) continue;
       const x = Math.max(KB + 2, px(c.start) + 2), x2 = Math.min(w - 2, px(c.end) - 2), on = c.start <= t && c.end > t; if (x2 - x < 8) continue;
       g.fillStyle = on ? '#3a2f1c' : '#161c2e'; g.strokeStyle = on ? '#e9b765' : '#2c3552';
@@ -301,11 +316,11 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     }
     g.fillStyle = '#232b45'; g.fillRect(KB - 1, 0, 1, h);
     void NAMES;
-  }, [score, range, span, hidden]);
+  }, [seen, range, span, hidden]);
 
   // ---- Keyboard under the staff: the keys of the notes sounding now go down and glow in their voice's colour ----
   const drawKeys = useCallback((t: number, frameMs: number) => {
-    const el = keys.current; if (!el || !score) return;
+    const el = keys.current; if (!el || !seen) return;
     const dpr = window.devicePixelRatio || 1, w = el.clientWidth, h = el.clientHeight;
     if (!w || !h) return;
     if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) { el.width = Math.round(w * dpr); el.height = Math.round(h * dpr); }
@@ -313,7 +328,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     const lo = Math.floor(range.lo / 12) * 12, hi = Math.ceil((range.hi + 1) / 12) * 12 - 1;
     const now = new Map<number, string>();
-    if (isActive()) for (const voice of layered(score.parsed.voices)) { const kind = kindOf(voice); for (const n of voice.notes) if (n.start <= t && n.end > t) now.set(n.pitch, kind); }
+    if (isActive()) for (const voice of layered(seen.parsed.voices)) { const kind = kindOf(voice); for (const n of voice.notes) if (n.start <= t && n.end > t) now.set(n.pitch, kind); }
     const map = pressed.current;
     for (const [p, kind] of now) if (map.get(p)?.kind !== kind) map.set(p, { kind, at: frameMs });
     for (const p of [...map.keys()]) if (!now.has(p)) map.delete(p);
@@ -344,12 +359,12 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
       g.fillStyle = face; g.beginPath(); g.roundRect(x, top + drop, bw, bh - drop, [0, 0, 3, 3]); g.fill(); g.restore();
     }
     const shade = g.createLinearGradient(0, top, 0, top + 10); shade.addColorStop(0, 'rgba(0,0,0,.45)'); shade.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = shade; g.fillRect(0, top, w, 10);
-  }, [score, range, isActive]);
+  }, [seen, range, isActive]);
 
   // One frame loop: reads the player, spawns bursts for bars and note heads just passed, draws the roll and moves
   // the staff cursor.
   useEffect(() => {
-    if (!score) return;
+    if (!seen) return;
     let raf = 0;
     const tick = (frameMs: number) => {
       const t = position(), c = clock.current, prev = c.last, v = rollView.current, playing = isPlaying();
@@ -366,24 +381,24 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
       }
       if (prev >= 0 && t > prev && t - prev < 0.25 && view === 'roll') {
         const box = rollBox.current, w = box?.clientWidth || 800, h = box?.clientHeight || 400, playX = KB + (t - v.t0) / span * (w - KB);
-        const sectionAt = new Set(score.parsed.sections.map(s => s.start.toFixed(2)));
+        const sectionAt = new Set(seen.parsed.sections.map(s => s.start.toFixed(2)));
         const onScreen = playX >= KB && playX <= w;
-        if (onScreen) for (const b of score.parsed.bars) if (b > prev && b <= t) c.bursts.push({ born: frameMs, x: playX, y: null, color: '#ffd38a', power: sectionAt.has(b.toFixed(2)) ? 1.35 : 1, seed: b * 31 });
+        if (onScreen) for (const b of seen.parsed.bars) if (b > prev && b <= t) c.bursts.push({ born: frameMs, x: playX, y: null, color: '#ffd38a', power: sectionAt.has(b.toFixed(2)) ? 1.35 : 1, seed: b * 31 });
         const { lo, hi } = range, rowH = (h - CHORD - HEAD) / (hi - lo + 1);
-        if (onScreen) for (const voice of score.parsed.voices) { const kind = kindOf(voice); if (hidden[kind] || kind === 'acc') continue; for (const n of voice.notes) if (n.start > prev && n.start <= t) c.bursts.push({ born: frameMs, x: playX, y: HEAD + (hi - n.pitch) * rowH + rowH / 2, color: COLORS[kind].glow, power: 1, seed: n.start * 97 + n.pitch }); }
+        if (onScreen) for (const voice of seen.parsed.voices) { const kind = kindOf(voice); if (hidden[kind] || kind === 'acc') continue; for (const n of voice.notes) if (n.start > prev && n.start <= t) c.bursts.push({ born: frameMs, x: playX, y: HEAD + (hi - n.pitch) * rowH + rowH / 2, color: COLORS[kind].glow, power: 1, seed: n.start * 97 + n.pitch }); }
         if (c.bursts.length > 120) c.bursts.splice(0, c.bursts.length - 120);
       }
       c.last = t;
       if (view === 'roll') drawRoll(t, frameMs, v.t0);
       else if (view === 'staff') {
-        const s = staff.current, ms = unwarp(score.sync, t) * 1000;
+        const s = staff.current, ms = unwarp(seen.sync, t) * 1000;
         // The note sounding in each voice: a held vocal note stays lit while the instrument line moves.
         const latest = new Map<string, number>();
         for (let i = 0; i < s.events.length && s.events[i].ms <= ms + 15; i++) for (const el of s.events[i].elements) { const v = /abcjs-v(\d+)/.exec(el.getAttribute('class') || '')?.[1] ?? '0'; latest.set(v, s.events[i].ms); }
         const want = latest.size && isActive() && (isPlaying() || t > 0) ? s.events.filter(e => e.elements.some(el => latest.get(/abcjs-v(\d+)/.exec(el.getAttribute('class') || '')?.[1] ?? '0') === e.ms)).flatMap(e => e.elements.filter(el => latest.get(/abcjs-v(\d+)/.exec(el.getAttribute('class') || '')?.[1] ?? '0') === e.ms)) : [];
         if (want.length !== s.lit.length || want.some((e, i) => e !== s.lit[i])) {
           for (const e of s.lit) e.classList.remove('score-playing', 'score-k-vocal', 'score-k-ins', 'score-k-acc');
-          for (const e of want) e.classList.add('score-playing', `score-k-${score.staffVoices?.[Number(/abcjs-v(\d+)/.exec(e.getAttribute('class') || '')?.[1] ?? 0)] ?? 'vocal'}`);
+          for (const e of want) e.classList.add('score-playing', `score-k-${seen.staffVoices?.[Number(/abcjs-v(\d+)/.exec(e.getAttribute('class') || '')?.[1] ?? 0)] ?? 'vocal'}`);
           s.lit = want;
           if (follow && want[0] && isPlaying()) { const box = staffBox.current, r = (want[0] as Element).getBoundingClientRect(), b = box?.getBoundingClientRect(); if (box && b && (r.top < b.top + 40 || r.bottom > b.bottom - 40)) box.scrollTo({ top: box.scrollTop + r.top - b.top - b.height * 0.3, behavior: 'smooth' }); }
         }
@@ -394,7 +409,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     raf = requestAnimationFrame(tick);
     const clockTimer = setInterval(() => setNow(position()), 250);
     return () => { cancelAnimationFrame(raf); clearInterval(clockTimer); };
-  }, [score, view, drawRoll, drawKeys, position, range, hidden, follow, isActive, isPlaying, span, duration, refollow]);
+  }, [seen, view, drawRoll, drawKeys, position, range, hidden, follow, isActive, isPlaying, span, duration, refollow]);
 
   // 피아노: the score's notes with their parts and the bars; 코드 반주 rings to the end of its chord (the sustain pedal).
   useEffect(() => {
@@ -438,11 +453,11 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
 
   // ---- Staff ------------------------------------------------------------------------------------------------
   useEffect(() => {
-    const box = staffBox.current, sheet = staffSheet.current; if (!score || view !== 'staff' || !box || !sheet) return;
+    const box = staffBox.current, sheet = staffSheet.current; if (!seen || view !== 'staff' || !box || !sheet) return;
     const render = () => {
       const width = Math.max(560, box.clientWidth - 40);
       // abcjs sets an inline height on the element it draws into: it draws into the sheet, the box scrolls.
-      const visual = abcjs.renderAbc(sheet, score.staffAbc ?? score.abc, { add_classes: true, staffwidth: width, wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: width > 1000 ? 5 : 4 }, foregroundColor: '#dfe4f3', selectionColor: '#ffc46e', paddingtop: 12, paddingbottom: 24, paddingleft: 12, paddingright: 12,
+      const visual = abcjs.renderAbc(sheet, seen.staffAbc ?? seen.abc, { add_classes: true, staffwidth: width, wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: width > 1000 ? 5 : 4 }, foregroundColor: '#dfe4f3', selectionColor: '#ffc46e', paddingtop: 12, paddingbottom: 24, paddingleft: 12, paddingright: 12,
         // abcjs finds the note nearest the pointer (glyphs are thin): play from that note.
         clickListener: (elem: any) => { const ms = staff.current.byChar.get(elem?.startChar); if (ms !== undefined) seekScore.current(ms / 1000); } })[0];
       const timing = new abcjs.TimingCallbacks(visual, {});
@@ -454,11 +469,11 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     render();
     let last = box.clientWidth; const ro = new ResizeObserver(() => { if (Math.abs(box.clientWidth - last) > 40) { last = box.clientWidth; render(); } }); ro.observe(box);
     return () => ro.disconnect();
-  }, [score, view]);
+  }, [seen, view]);
   // Score seconds (a clicked note) → the song's time through the alignment.
   const seekScore = useRef((_s: number) => {});
   seekScore.current = (s: number) => {
-    const knots = score?.sync; let t = s;
+    const knots = seen?.sync; let t = s;
     if (knots?.length) { t = s + knots[0][1] - knots[0][0]; for (let k = 1; k < knots.length; k++) { if (s <= knots[k][0]) { const [s0, a0] = knots[k - 1], [s1, a1] = knots[k]; t = s1 > s0 ? a0 + (s - s0) * (a1 - a0) / (s1 - s0) : a1; break; } if (k === knots.length - 1) t = s + knots[k][1] - knots[k][0]; } }
     seekTo(t);
   };
@@ -484,23 +499,23 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
   }, [view, span, duration, score]);
 
   const exportAs = async (format: 'abc' | 'mid' | 'pdf') => {
-    if (!score || exporting) return; setExporting(format);
+    if (!seen || exporting) return; setExporting(format);
     try {
       let svg: string[] | undefined;
       if (format === 'pdf') {
         const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;'; document.body.appendChild(host);
-        try { abcjs.renderAbc(host, score.staffAbc ?? score.abc, { oneSvgPerLine: true, staffwidth: 700, wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: 4 }, foregroundColor: '#111111', paddingtop: 6, paddingbottom: 6 }); svg = [...host.querySelectorAll('svg')].map(s => { s.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); return s.outerHTML; }); }
+        try { abcjs.renderAbc(host, seen.staffAbc ?? seen.abc, { oneSvgPerLine: true, staffwidth: 700, wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: 4 }, foregroundColor: '#111111', paddingtop: 6, paddingbottom: 6 }); svg = [...host.querySelectorAll('svg')].map(s => { s.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); return s.outerHTML; }); }
         finally { host.remove(); }
       }
-      const p = score.parsed;
-      const saved = await call('exportScore', { trackId: track.id, format, svg, meta: `${p.key} · ${p.meter} · ♩=${p.bpm} · ${score.engine}` });
+      const p = seen.parsed;
+      const saved = await call('exportScore', { trackId: seenTrack.id, format, svg, meta: `${p.key} · ${p.meter} · ♩=${p.bpm} · ${seen.engine}` });
       if (saved?.fileName) notify(`${saved.fileName} 파일로 내보냈습니다.`);
     } catch (err: any) { notify(err?.message || '악보를 내보내지 못했습니다.'); }
     finally { setExporting(''); }
   };
   // 구간 듣기: from one bar before the passage.
   const listenRegion = () => {
-    if (!shown || !score) return; const { from } = regionTimes(bars, score.parsed.duration, shown), lead = shown.start > 0 ? from - bars[shown.start - 1] : 0;
+    if (!shown || !seen) return; const at = toSeen(shown), { from } = regionTimes(seenBars, seen.parsed.duration, at), lead = at.start > 0 ? from - seenBars[at.start - 1] : 0;
     seekTo(Math.max(0, from - lead)); if (!isPlaying()) setTimeout(() => { if (!isPlaying()) togglePlay(); }, 60);
   };
   const remake = async () => {
@@ -533,7 +548,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     if (!done || !score) return; const k = shown?.start ?? 0, at = shown ? bars[Math.max(0, k - 1)] ?? 0 : 0;
     pianoRef.current?.pause(); originRef.current?.pause(); openVersion(done.trackId, at, true);
   };
-  const copyAbc = async () => { if (!score) return; try { await call('copyText', { text: score.abc }); notify('ABC 악보를 복사했습니다.'); } catch { notify('복사하지 못했습니다.'); } };
+  const copyAbc = async () => { if (!seen) return; try { await call('copyText', { text: seen.abc }); notify('ABC 악보를 복사했습니다.'); } catch { notify('복사하지 못했습니다.'); } };
 
   const onAir = source !== 'song' || active || pending.current > 0, sounding = source === 'piano' ? !!pianoRef.current?.playing : source === 'origin' ? !!originRef.current && !originRef.current.paused : active && playing;
   const rt = score?.retake, regionInfo = shown && score ? regionTimes(bars, score.parsed.duration, shown) : null, names = shown && score ? regionSections(bars, score.parsed.sections, score.parsed.duration, shown) : [];
@@ -544,7 +559,8 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
   const offer = rt?.copy, copyChosen = offer ? (copyPicked ?? offer.others.map(x => x.start)).filter(b => offer.others.some(x => x.start === b)) : [];
   const offerShown = !!offer && !retakeOwn && (!shown || (!tail && shown.start === offer.passage.start && shown.end === offer.passage.end) || !(rt?.engine === 'ace' && rt.available));
   const also: Region[] = chosen.length ? others.filter(x => chosen.includes(x.start)) : offerShown ? offer!.others.filter(x => copyChosen.includes(x.start)) : (track.retake?.copies ?? []).filter((x: any) => Number.isInteger(x.start) && Number.isInteger(x.end));
-  const p = score?.parsed, current = p ? [...p.sections].reverse().find(s => s.start <= now) : undefined, chord = p?.chords.find(c => c.start <= now && c.end > now);
+  const originName = versions.find(v => v.id === origin?.id)?.label.split(' · ')[0] || '원곡';
+  const p = seen?.parsed, current = p ? [...p.sections].reverse().find(s => s.start <= now) : undefined, chord = p?.chords.find(c => c.start <= now && c.end > now);
   const counts = p ? Object.fromEntries(p.voices.map(v => [kindOf(v), kindOf(v) === 'acc' ? `${p.accompanimentChords ?? 0}코드` : `${v.notes.length}음`])) : {};
   return <section className="modal score-viewer" role="dialog" aria-modal="true" aria-labelledby="score-heading" onClick={event => event.stopPropagation()}>
     <div className="modal-title"><div><span className="eyebrow">SCORE</span><h2 id="score-heading">악보 보기</h2></div>
@@ -554,7 +570,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
       </div>}
       <button title="악보 닫기" onClick={onClose}>{icon('close')}</button></div>
     <div className="score-head">
-      <div className="mastering-source">{artwork}<div><strong>{String(track.title ?? '')}</strong><span>{p ? `${score?.engine} 악보 · ${p.key} · ${p.meter} · ♩=${p.bpm} · 마디 ${p.bars.length}` : '악보를 불러오는 중입니다'}</span></div></div>
+      <div className="mastering-source">{artwork}<div><strong>{String(seenTrack.title ?? '')}</strong><span>{p ? `${seen?.engine} 악보 · ${p.key} · ${p.meter} · ♩=${p.bpm} · 마디 ${p.bars.length}` : '악보를 불러오는 중입니다'}</span></div></div>
       <div className="score-export" role="group" aria-label="악보 내보내기"><span>내보내기</span>
         {(['abc', 'mid', 'pdf'] as const).map(f => <button key={f} className="secondary" disabled={!score || !!exporting} onClick={() => void exportAs(f)}>{exporting === f ? '저장 중…' : { abc: 'ABC 파일', mid: 'MIDI 파일', pdf: 'PDF 악보' }[f]}</button>)}
       </div>
@@ -563,7 +579,7 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
       <div className="score-transport">
         <div className="studio-seg score-source" role="group" aria-label="들을 소리">
           <button className={source === 'song' ? 'active' : ''} disabled={!score || pianoLoading} onClick={() => void switchSource('song')} title={origin ? '다시 만든 이 곡을 재생합니다' : '원곡 음원을 재생합니다'}>{origin ? '새 버전' : '원곡'}</button>
-          {origin && <button className={source === 'origin' ? 'active' : ''} disabled={!score || pianoLoading || !origin.audioUrl} onClick={() => void switchSource('origin')} title={`다시 만들기 전의 「${String(origin.title ?? '')}」을 같은 위치에서 재생합니다`}>원곡</button>}
+          {origin && <button className={source === 'origin' ? 'active' : ''} disabled={!score || pianoLoading || !origin.audioUrl} onClick={() => void switchSource('origin')} title={`다시 만들기 전의 「${String(origin.title ?? '')}」을 같은 위치에서 재생하고 그 악보를 보여 줍니다`}>{originName}</button>}
           <button className={source === 'piano' ? 'active' : ''} disabled={!score || pianoLoading || !PianoPlayer.available()} onClick={() => void switchSource('piano')} title="보컬 없이 악보를 피아노로 연주합니다">{pianoLoading ? '불러오는 중' : '피아노'}</button>
         </div>
         <button className="studio-play" disabled={!score || pianoLoading} onClick={togglePlay} title={sounding ? '일시정지 (Space)' : '재생 (Space)'} aria-label={sounding ? '일시정지' : '재생'}>{icon(sounding ? 'pause' : 'play', 16)}</button>
@@ -577,8 +593,8 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
         <button className={view === 'abc' ? 'active' : ''} disabled={!score} onClick={() => setView('abc')}>ABC</button>
       </div>
     </div>
-    {score && view !== 'abc' && <ScoreRegion bars={bars} sections={score.parsed.sections} duration={score.parsed.duration} now={onAir ? now : 0} region={shown} also={also} disabled={submitting}
-      onRegion={next => { if (!next) { setRegion(null); return; } if (tail && next.end < bars.length) setTail(false); setRegion(next); }} onSeek={seekTo} />}
+    {score && view !== 'abc' && <ScoreRegion bars={seenBars} sections={seen!.parsed.sections} duration={seen!.parsed.duration} now={onAir ? now : 0} region={shown && toSeen(shown)} also={also.map(toSeen)} disabled={submitting}
+      onRegion={picked => { if (!picked) { setRegion(null); return; } const next = fromSeen(picked); if (tail && next.end < bars.length) setTail(false); setRegion(next); }} onSeek={seekTo} />}
     {score && view !== 'abc' && rt && <div className={`score-retake${job || done ? '' : (shown && rt.engine === 'ace' && rt.available) || (offerShown && offer!.available) ? '' : ' idle'}`} role="group" aria-label="구간 다시 만들기">
       {job ? <>
         <div className="score-retake-what" role="status"><b>{`${job.retake?.what || (job.retake?.mode === 'melody' ? '곡 전체' : '선택한 구간')} ${job.status === 'queued' ? '다시 만들기 · 차례를 기다리는 중' : '다시 만드는 중'}`}</b><span>{job.status === 'queued' ? '앞선 작업이 끝나면 바로 시작합니다.' : `${job.stage || '준비 중'} · 경과 ${time(Math.max(0, (Date.now() - new Date(job.startedAt || job.createdAt).getTime()) / 1000))}.`} 그동안 이 곡을 들으셔도 되고, 창을 닫아도 계속 만듭니다.</span></div>
@@ -644,9 +660,9 @@ export function ScoreViewer({ track, artwork, icon, call, audio, active, playing
     <div className="score-body">
       {view === 'roll' && <div className="score-roll"><div ref={rollBox} className="score-roll-canvas" onClick={rollClick}><canvas ref={canvas} /></div><div ref={rollScroll} className="score-roll-scroll" onScroll={rollScrolled} aria-label="악보 넘겨 보기"><div ref={rollSpacer} /></div></div>}
       {view === 'staff' && <><div ref={staffBox} className="score-staff"><div ref={staffSheet} /></div><canvas ref={keys} className="score-keys" aria-hidden="true" /></>}
-      {view === 'abc' && score && <pre className="score-abc">{score.abc}</pre>}
+      {view === 'abc' && score && <pre className="score-abc">{seen!.abc}</pre>}
       {!score && <div className="studio-overlay">{error ? <span className="error">{error}</span> : <><span className="studio-spinner" aria-hidden="true" /><span>악보를 읽고 음원과 시간을 맞추고 있습니다</span><small>처음 열 때만 몇 초 걸립니다</small></>}</div>}
     </div>
-    {score?.syncNote && <p className="score-note">{score.syncNote}</p>}
+    {seen?.syncNote && <p className="score-note">{seen.syncNote}</p>}
   </section>;
 }
