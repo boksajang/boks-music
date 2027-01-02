@@ -9,7 +9,7 @@
 | 운영체제 | Windows 10/11 (NVIDIA GPU 필요) · macOS Apple Silicon (Metal) |
 | Node.js | 22.12 이상 |
 | 메모리 | RAM 16GB 이상, 음악 모델 구성에 따라 NVIDIA VRAM 6GB 이상 |
-| 디스크 | 음악 엔진 구성에 따라 48~69GB 이상 여유 공간 |
+| 디스크 | 음악 엔진 구성에 따라 49~70GB 이상 여유 공간 |
 | AI 에이전트(선택) | 구독 계정으로 로그인한 Claude Code CLI 또는 Codex CLI |
 
 ## 실행
@@ -42,11 +42,11 @@ npm start
 
 | 구성 | NVIDIA VRAM 기준 | 여유 공간 기준 |
 |---|---:|---:|
-| YuE2 3B · BF16 | 12GB 이상 | 52GB 이상 |
-| YuE2 3B · Q8_0 | 8GB 이상 | 49GB 이상 |
-| YuE2 3B · Q6_K | 7GB 이상 | 48GB 이상 |
-| YuE2 3B · Q5_K_M | 6GB 이상 | 48GB 이상 |
-| ACE Music V1 Flash | 8GB 이상 (Compute 7.5 이상) | 69GB 이상 |
+| YuE2 3B · BF16 | 12GB 이상 | 53GB 이상 |
+| YuE2 3B · Q8_0 | 8GB 이상 | 50GB 이상 |
+| YuE2 3B · Q6_K | 7GB 이상 | 49GB 이상 |
+| YuE2 3B · Q5_K_M | 6GB 이상 | 49GB 이상 |
+| ACE Music V1 Flash | 8GB 이상 (Compute 7.5 이상) | 70GB 이상 |
 
 ACE Music은 엔진 폴더 경로가 75자 이하여야 합니다(Windows 경로 길이 제한). 앱 폴더를 너무 깊은 곳에 두면 설치 화면이 이유와 함께 알려 줍니다.
 
